@@ -35,8 +35,8 @@ export const exportBudgetPdf = ({
   const grandTotal = categories.reduce((sum, c) => sum + c.total, 0);
 
   // Helper for footer and page numbers
-  const addFooter = (data: { pageNumber: number; pageCount: number }) => {
-    const str = `Pagina ${data.pageNumber} di ${data.pageCount}`;
+  const addFooter = (data: { pageNumber: number }) => {
+    const str = `Pagina ${data.pageNumber}`;
     doc.setFontSize(8);
     doc.setTextColor(150);
     doc.text(str, pageWidth - 40, pageHeight - 20, { align: 'right' });

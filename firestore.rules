@@ -47,12 +47,15 @@ service cloud.firestore {
              validStringLength('fringes', 2, 100000) && // Up to 100KB
              isValidOptionalString('notes', 2, 100000) &&
              isValidOptionalString('authorUid', 1, 100) &&
-             request.resource.data.createdAt is timestamp;
+             request.resource.data.keys().hasOnly(['title', 'categories', 'fringes', 'notes', 'createdAt', 'authorUid']) &&
+             request.resource.data.createdAt == request.time;
     }
 
     match /shared_budgets/{budgetId} {
-      // Anyone can read a shared budget if they have the ID (link sharing)
-      allow read: if true;
+      // Anyone can read a shared budget if they have the ID (link sharing).
+      // Never `read`: it would also allow listing every shared budget.
+      allow get: if true;
+      allow list: if false;
       
       // Anyone can create a shared budget (anonymous sharing is fine for this use case)
       allow create: if isValidSharedBudget();
