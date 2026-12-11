@@ -22,6 +22,8 @@ export interface Markup {
   id: string;
   name: string;
   rate: number;
+  /** Voce del preventivo MiC (es. "7.4"); assente = dedotta dal nome */
+  mic?: string;
 }
 
 export interface BudgetLine {
@@ -44,6 +46,8 @@ export interface Account {
   lines: BudgetLine[];
   total: number;
   notes?: string;
+  /** Voce MiC del conto; assente = quella della categoria */
+  mic?: string;
 }
 
 export interface Category {
@@ -53,6 +57,8 @@ export interface Category {
   accounts: Account[];
   total: number;
   notes?: string;
+  /** Voce MiC della categoria; assente = dedotta dal codice */
+  mic?: string;
 }
 
 export interface ArchiveEntry {

@@ -2,7 +2,7 @@ import React from 'react';
 import { BudgetSummary, formatEUR } from '../utils/calculations';
 import type { CloudState } from './AccountModal';
 
-export type BudgetView = 'topsheet' | 'settings' | 'report' | 'archive';
+export type BudgetView = 'topsheet' | 'settings' | 'mic' | 'report' | 'archive';
 
 interface SidebarProps {
   view: BudgetView;
@@ -27,6 +27,7 @@ const Icon: React.FC<{ d: string }> = ({ d }) => (
 const NAV: { key: BudgetView; label: string; d: string }[] = [
   { key: 'topsheet', label: 'Top sheet', d: 'M4 6h16M4 10h16M4 14h10M4 18h7' },
   { key: 'settings', label: 'Globali e oneri', d: 'M12 6V4m0 16v-2m6-6h2M4 12h2m10.95 4.95l1.41 1.41M5.64 5.64l1.41 1.41m0 9.9l-1.41 1.41M18.36 5.64l-1.41 1.41M12 15a3 3 0 100-6 3 3 0 000 6z' },
+  { key: 'mic', label: 'Preventivo MiC', d: 'M3 10l9-6 9 6M5 10v8m4-8v8m6-8v8m4-8v8M3 20h18' },
   { key: 'report', label: 'Report e PDF', d: 'M9 17v-6m3 6V7m3 10v-3M5 21h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2z' },
   { key: 'archive', label: 'Archivio versioni', d: 'M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4' },
 ];
