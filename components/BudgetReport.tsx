@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Category, Fringe, ReportNotes } from '../types';
+import { Category, Fringe, GlobalVar, Markup, ReportNotes } from '../types';
+import { BudgetSummary, formatEUR } from '../utils/calculations';
 import { exportBudgetPdf } from '../utils/exportBudgetPdf';
 import { db } from '../firebase';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
@@ -9,11 +10,15 @@ interface BudgetReportProps {
   projectTitle: string;
   categories: Category[];
   fringes: Fringe[];
+  globals: GlobalVar[];
+  markups: Markup[];
+  availableBudget: string | null;
+  summary: BudgetSummary;
   grandTotal: number;
   onBack: () => void;
 }
 
-const BudgetReport: React.FC<BudgetReportProps> = ({ projectId, projectTitle, categories, fringes, grandTotal, onBack }) => {
+const BudgetReport: React.FC<BudgetReportProps> = ({ projectId, projectTitle, categories, fringes, globals, markups, availableBudget, summary, grandTotal, onBack }) => {
   const STORAGE_KEY = `ncbp_reportNotes_${projectId}`;
   const [notes, setNotes] = useState<ReportNotes>(() => {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -37,7 +42,8 @@ const BudgetReport: React.FC<BudgetReportProps> = ({ projectId, projectTitle, ca
       leftInfo: [{ label: 'Note Produzione', value: notes.leftNote }],
       rightInfo: [{ label: 'Note Finanziarie', value: notes.rightNote }],
       categories,
-      fringes
+      fringes,
+      summary
     });
   };
 
@@ -50,7 +56,8 @@ const BudgetReport: React.FC<BudgetReportProps> = ({ projectId, projectTitle, ca
         title: projectTitle,
         categories: JSON.stringify(categories),
         fringes: JSON.stringify(fringes),
-        notes: JSON.stringify(notes),
+        // globali/maggiorazioni dentro notes: le regole Firestore ammettono solo questi campi
+        notes: JSON.stringify({ ...notes, _settings: { globals, markups, availableBudget } }),
         createdAt: serverTimestamp()
       });
 
@@ -164,30 +171,36 @@ const BudgetReport: React.FC<BudgetReportProps> = ({ projectId, projectTitle, ca
           </div>
         </div>
 
-        {/* Categorie Modificate / Elenco Categorie */}
-        <div className="space-y-6 w-full">
-          <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-            <h3 className="text-xs font-black text-slate-900 uppercase tracking-widest">Riepilogo per Categoria</h3>
-            <span className="text-[8px] font-bold text-slate-300 uppercase tracking-widest hidden md:inline">HIGHLIGHTS MODIFICATI DISPONIBILI</span>
-          </div>
-          <div className="divide-y divide-slate-100 border border-slate-100 rounded-3xl overflow-hidden shadow-sm">
-            {categories.map(cat => {
-              const isModified = cat.total > 0;
-              return (
-                <div key={cat.id} className="flex justify-between items-center p-4 md:p-5 bg-white hover:bg-slate-50 transition-colors gap-3">
-                  <div className="flex items-center gap-3 md:gap-4 min-w-0">
-                    <span className="text-[10px] md:text-xs font-black text-indigo-600 mono-font w-8 md:w-12 shrink-0">{cat.code}</span>
-                    <span className="text-xs md:text-sm font-black text-slate-900 uppercase tracking-tight truncate pr-2">
-                      {cat.name}
-                      {isModified && <span className="ml-2 text-[8px] text-emerald-500 font-black">• MODIFICATO</span>}
-                    </span>
-                  </div>
-                  <span className={`text-xs md:text-sm font-black mono-font shrink-0 ${isModified ? 'text-slate-900' : 'text-slate-300'}`}>
-                    {cat.total.toLocaleString('it-IT', { style: 'currency', currency: 'EUR' })}
-                  </span>
+        {/* Top sheet per sezioni */}
+        <div className="w-full">
+          <h3 className="text-sm font-semibold text-slate-900 border-b border-slate-200 pb-2">Top sheet</h3>
+          {summary.sections.filter(s => s.categories.length).map(sec => (
+            <div key={sec.key} className="mt-4">
+              <div className="flex items-center gap-2 py-1.5">
+                <span className="w-2.5 h-2.5 rounded-sm" style={{ background: sec.color }} />
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-600">{sec.label}</span>
+                <span className="ml-auto font-mono tabular-nums text-sm font-semibold">{formatEUR(sec.total)}</span>
+              </div>
+              {sec.categories.map(cat => (
+                <div key={cat.id} className="flex justify-between gap-3 py-1.5 border-b border-slate-100 text-sm">
+                  <span className="min-w-0 truncate"><span className="font-mono text-xs text-slate-400 mr-3">{cat.code}</span><span className={cat.total > 0 ? 'text-slate-900' : 'text-slate-400'}>{cat.name}</span></span>
+                  <span className={`font-mono tabular-nums shrink-0 ${cat.total > 0 ? 'text-slate-900' : 'text-slate-300'}`}>{formatEUR(cat.total)}</span>
                 </div>
-              );
-            })}
+              ))}
+            </div>
+          ))}
+          <div className="mt-6 border-t-2 border-slate-900 text-sm">
+            <div className="flex justify-between py-2 font-medium"><span>Totale costi (oneri inclusi)</span><span className="font-mono tabular-nums">{formatEUR(summary.net)}</span></div>
+            {summary.markups.map(m => (
+              <div key={m.id} className="flex justify-between py-1.5 text-slate-500"><span>{m.name} · {(m.rate * 100).toLocaleString('it-IT')}%</span><span className="font-mono tabular-nums">{formatEUR(m.amount)}</span></div>
+            ))}
+            <div className="flex justify-between py-3 px-3 mt-1 bg-slate-900 text-white font-semibold"><span>Totale generale</span><span className="font-mono tabular-nums">{formatEUR(summary.grandTotal)}</span></div>
+            {summary.variance !== null && (
+              <div className={`flex justify-between py-2 px-3 font-medium ${summary.variance < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                <span>{summary.variance < 0 ? 'Sforamento' : 'Margine'} su budget disponibile {formatEUR(summary.available || 0, 0)}</span>
+                <span className="font-mono tabular-nums">{formatEUR(Math.abs(summary.variance))}</span>
+              </div>
+            )}
           </div>
         </div>
 

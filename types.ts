@@ -13,6 +13,15 @@ export interface Fringe {
   name: string;
   rate: number;
   isAppliedByDefault: boolean;
+  /** Massimale imponibile per riga (es. tetto contributivo). null/0 = nessun tetto */
+  cap?: number | null;
+}
+
+/** Maggiorazione applicata al totale (imprevisti, spese generali...) */
+export interface Markup {
+  id: string;
+  name: string;
+  rate: number;
 }
 
 export interface BudgetLine {
@@ -24,6 +33,8 @@ export interface BudgetLine {
   unit: string; // Sarà mappato a UnitType
   fringeIds: string[];
   total: number;
+  /** Quota oneri inclusa in total (derivata) */
+  fringeTotal?: number;
 }
 
 export interface Account {
@@ -52,6 +63,8 @@ export interface ArchiveEntry {
   categories: Category[];
   fringes: Fringe[];
   availableBudget?: string | null;
+  globals?: GlobalVar[];
+  markups?: Markup[];
 }
 
 export interface ReportNotes {

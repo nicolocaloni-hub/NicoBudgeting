@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Category, Fringe } from '../types';
+import type { BudgetSummary } from './calculations';
 
 interface InfoRow {
   label: string;
@@ -16,6 +17,7 @@ interface ExportOptions {
   rightInfo: InfoRow[];
   categories: Category[];
   fringes: Fringe[];
+  summary?: BudgetSummary;
 }
 
 export const exportBudgetPdf = ({
@@ -25,14 +27,16 @@ export const exportBudgetPdf = ({
   includeCover,
   leftInfo,
   rightInfo,
-  categories
+  categories,
+  summary
 }: ExportOptions) => {
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const currencyFormatter = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
   const displayDate = new Date(exportDate).toLocaleDateString('it-IT');
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const grandTotal = categories.reduce((sum, c) => sum + c.total, 0);
+  const net = categories.reduce((sum, c) => sum + c.total, 0);
+  const grandTotal = summary ? summary.grandTotal : net;
 
   // Helper for footer and page numbers
   const addFooter = (data: { pageNumber: number }) => {
@@ -142,6 +146,29 @@ export const exportBudgetPdf = ({
     didDrawPage: addFooter,
     margin: { bottom: 40 }
   });
+
+  // Riepilogo top sheet: sezioni e maggiorazioni
+  if (summary) {
+    const rows: (string | { content: string; styles: object })[][] = summary.sections
+      .filter(s => s.total > 0)
+      .map(s => [s.label, { content: currencyFormatter.format(s.total), styles: { halign: 'right' } }]);
+    rows.push([{ content: 'Totale costi (oneri inclusi)', styles: { fontStyle: 'bold' } }, { content: currencyFormatter.format(net), styles: { halign: 'right', fontStyle: 'bold' } }]);
+    summary.markups.forEach(m => rows.push([`${m.name} (${(m.rate * 100).toLocaleString('it-IT')}%)`, { content: currencyFormatter.format(m.amount), styles: { halign: 'right' } }]));
+    if (summary.variance !== null) {
+      rows.push([`${summary.variance < 0 ? 'Sforamento' : 'Margine'} su budget disponibile`, { content: currencyFormatter.format(Math.abs(summary.variance)), styles: { halign: 'right' } }]);
+    }
+    autoTable(doc, {
+      startY: (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 20,
+      head: [['RIEPILOGO', '']],
+      body: rows,
+      theme: 'plain',
+      styles: { fontSize: 9, cellPadding: 4 },
+      headStyles: { fillColor: [15, 23, 42], textColor: 255, fontStyle: 'bold' },
+      columnStyles: { 1: { cellWidth: 120, halign: 'right' } },
+      didDrawPage: addFooter,
+      margin: { bottom: 40 }
+    });
+  }
 
   // Final Grand Total row at the end of all pages
   const finalY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
