@@ -1,10 +1,13 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { GlobalVar, Fringe, Category, BudgetLine, ArchiveEntry, Markup } from '../types';
 import Sidebar, { BudgetView } from './Sidebar';
 import BudgetTable, { NavState } from './BudgetTable';
 import BudgetReport from './BudgetReport';
 import SavedBudgetsList from './SavedBudgetsList';
 import SettingsPanel from './SettingsPanel';
+import Modal from './Modal';
+import AccountModal, { CloudState } from './AccountModal';
+import * as cloudApi from '../utils/cloud';
 import { recalculateBudget, summarize, formatEUR } from '../utils/calculations';
 import { createEmptyLine, getChartOfAccountsTemplate, migrateCategories, newId } from '../utils/template';
 import { useSettings } from '../contexts/SettingsContext';
@@ -54,7 +57,19 @@ const loadCurrent = (): Snapshot | null => {
 const mapAccount = (cats: Category[], catId: string, accId: string, fn: (a: Category['accounts'][number]) => Category['accounts'][number]) =>
   cats.map(c => c.id !== catId ? c : { ...c, accounts: c.accounts.map(a => a.id !== accId ? a : fn(a)) });
 
-const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null }> = ({ onBack, sharedBudgetId }) => {
+type AuthReturn = 'recovery' | 'confirmed' | null;
+
+const entryToRow = (e: ArchiveEntry, kind: 'budget' | 'version') => ({
+  project_id: e.id, kind, name: e.title, total: e.total,
+  data: { date: e.date, categories: e.categories, fringes: e.fringes, globals: e.globals, markups: e.markups, availableBudget: e.availableBudget },
+});
+const rowToEntry = (r: cloudApi.CloudRow): ArchiveEntry => {
+  const d = (r.data || {}) as Partial<ArchiveEntry>;
+  return { categories: [], fringes: [], ...d, id: r.project_id, kind: r.kind, title: r.name, total: Number(r.total) || 0,
+    date: d.date || new Date(r.updated_at).toLocaleString('it-IT') };
+};
+
+const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, authReturn?: AuthReturn }> = ({ onBack, sharedBudgetId, authReturn = null }) => {
   const { t } = useSettings();
   const { startTutorial } = useTutorial();
   const [initial] = useState(loadCurrent);
@@ -78,10 +93,26 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null }
   const [newFolderName, setNewFolderName] = useState('');
   const [newFolderCode, setNewFolderCode] = useState('');
   const [isLoadingShared, setIsLoadingShared] = useState(!!sharedBudgetId);
+  const [cloud, setCloud] = useState<CloudState>({ email: null, status: 'guest' });
+  const [isAccountOpen, setIsAccountOpen] = useState(authReturn !== null);
 
   // Totali sempre derivati: cambiare un onere, un globale o eliminare un conto aggiorna tutto.
   const computed = useMemo(() => recalculateBudget(categories, globals, fringes), [categories, globals, fringes]);
   const summary = useMemo(() => summarize(computed, markups, availableBudget, globals), [computed, markups, availableBudget, globals]);
+
+  const currentEntry = useMemo((): ArchiveEntry => ({
+    id: projectId, kind: 'budget', title: projectTitle, date: new Date().toLocaleString('it-IT'), total: summary.grandTotal,
+    categories: computed, fringes, availableBudget, globals, markups,
+  }), [projectId, projectTitle, summary.grandTotal, computed, fringes, availableBudget, globals, markups]);
+  // l'ultima versione dello stato per le funzioni asincrone di sincronizzazione
+  const latest = useRef({ currentEntry, archive });
+  useEffect(() => { latest.current = { currentEntry, archive }; }, [currentEntry, archive]);
+
+  const cloudCall = useCallback(async (fn: () => Promise<void>) => {
+    setCloud(c => ({ ...c, status: 'syncing', error: undefined }));
+    try { await fn(); setCloud(c => ({ ...c, status: 'synced' })); }
+    catch (e) { setCloud(c => ({ ...c, status: 'error', error: (e as Error).message })); }
+  }, []);
 
   useEffect(() => {
     if (!sharedBudgetId) return;
@@ -135,6 +166,68 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null }
     }, 600);
     return () => clearTimeout(timer);
   }, [projectId, projectTitle, fringes, computed, availableBudget, globals, markups, isLoadingShared]);
+
+  // --- Account SmartSet: salvataggio online ---
+  const persistArchive = (next: ArchiveEntry[]) => { setArchive(next); localStorage.setItem(ARCHIVE_KEY, JSON.stringify(next)); };
+
+  const syncAfterLogin = useCallback(async (email: string) => {
+    setCloud({ email, status: 'syncing' });
+    await cloudCall(async () => {
+      const rows = await cloudApi.pullAll();
+      const online = new Set(rows.map(r => r.project_id));
+      const { currentEntry: cur, archive: local } = latest.current;
+      // le versioni fatte da ospite su questo dispositivo finiscono nell'account
+      const localOnly = local.filter(a => !online.has(a.id));
+      for (const a of localOnly) await cloudApi.pushRow(entryToRow(a, a.kind || 'version'));
+      const onlineBudgets = rows.filter(r => r.kind === 'budget' && r.project_id !== cur.id);
+      let openFromCloud: ArchiveEntry | null = null;
+      if (cur.total === 0 && onlineBudgets.length) openFromCloud = rowToEntry(onlineBudgets[0]);   // budget vuoto: apri l'ultimo online
+      else await cloudApi.pushRow(entryToRow(cur, 'budget'));
+      const merged = [...rows.map(rowToEntry), ...localOnly].filter(a => a.id !== cur.id && a.id !== openFromCloud?.id);
+      persistArchive(merged);
+      if (openFromCloud) openEntry(openFromCloud);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudCall]);
+
+  // sessione già attiva e ritorno dai link email
+  useEffect(() => {
+    (async () => {
+      const code = new URLSearchParams(window.location.search).get('code');
+      if (authReturn) {
+        if (code) await cloudApi.completeEmailLink(code);
+        window.history.replaceState(null, '', `${window.location.origin}/#/budget`);
+      }
+      const session = await cloudApi.currentSession().catch(() => null);
+      if (session) syncAfterLogin(session.user.email || '');
+    })();
+  }, [authReturn, syncAfterLogin]);
+
+  // salvataggio online automatico del budget aperto
+  useEffect(() => {
+    if (!cloud.email || isLoadingShared) return;
+    const timer = setTimeout(() => cloudCall(() => cloudApi.pushRow(entryToRow(currentEntry, 'budget'))), 1500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentEntry, cloud.email]);
+
+  /** Con l'account, il budget che si lascia resta nell'elenco dei budget online. */
+  const stashCurrent = (list: ArchiveEntry[]) =>
+    cloud.email && currentEntry.total > 0 ? [{ ...currentEntry }, ...list.filter(a => a.id !== currentEntry.id)] : list;
+
+  const handleSignOut = async () => {
+    if (!confirm('Uscire? I budget restano salvati nel tuo account e vengono tolti da questo dispositivo.')) return;
+    try {
+      await cloudApi.pushRow(entryToRow(currentEntry, 'budget'));
+      await cloudApi.signOut();
+    } catch (e) { alert('Non riesco a salvare le ultime modifiche online, quindi non ti ho disconnesso: ' + (e as Error).message); return; }
+    localStorage.removeItem(ARCHIVE_KEY);
+    localStorage.removeItem(CURRENT_PROJECT_KEY);
+    setArchive([]);
+    setCloud({ email: null, status: 'guest' });
+    setIsAccountOpen(false);
+    startFresh();
+  };
 
   // --- Modifiche struttura ---
   const updateLine = useCallback((catId: string, accId: string, lineId: string, field: keyof BudgetLine, value: string | number | string[]) => {
@@ -194,14 +287,11 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null }
   };
 
   // --- Archivio ---
-  const persistArchive = (next: ArchiveEntry[]) => { setArchive(next); localStorage.setItem(ARCHIVE_KEY, JSON.stringify(next)); };
-
   const handleArchiveBudget = () => {
-    persistArchive([{
-      id: 'sav-' + Date.now(), title: projectTitle, date: new Date().toLocaleString('it-IT'),
-      total: summary.grandTotal, categories: computed, fringes, availableBudget, globals, markups,
-    }, ...archive]);
-    alert('Copia salvata nell’archivio.');
+    const version: ArchiveEntry = { ...currentEntry, id: 'sav-' + Date.now(), kind: 'version' };
+    persistArchive([version, ...archive]);
+    if (cloud.email) cloudCall(() => cloudApi.pushRow(entryToRow(version, 'version')));
+    alert('Versione salvata nell’archivio.');
   };
 
   const applySnapshot = (s: Snapshot) => {
@@ -211,12 +301,37 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null }
     setNav({ type: 'root' }); setView('topsheet');
   };
 
-  const handleLoadBudget = (e: ArchiveEntry) => applySnapshot({
-    projectId: e.id, projectTitle: e.title, fringes: e.fringes, categories: migrateCategories(e.categories),
-    availableBudget: e.availableBudget || null, globals: e.globals || globals, markups: e.markups || [],
+  /** Un budget online si riapre e continua; una versione è congelata, quindi si apre come copia nuova. */
+  const openEntry = (e: ArchiveEntry) => applySnapshot({
+    projectId: e.kind === 'budget' ? e.id : newId('prj'),
+    projectTitle: e.kind === 'budget' ? e.title : `${e.title} (da versione)`,
+    fringes: e.fringes, categories: migrateCategories(e.categories),
+    availableBudget: e.availableBudget || null, globals: e.globals || DEFAULT_GLOBALS, markups: e.markups || [],
   });
 
+  const handleLoadBudget = (e: ArchiveEntry) => {
+    persistArchive(stashCurrent(archive).filter(a => !(e.kind === 'budget' && a.id === e.id)));
+    openEntry(e);
+  };
+
+  const handleRename = (id: string, title: string) => {
+    persistArchive(archive.map(a => a.id === id ? { ...a, title } : a));
+    if (cloud.email) cloudCall(() => cloudApi.renameRow(id, title));
+  };
+
+  const handleDelete = (id: string) => {
+    if (!confirm('Eliminare definitivamente questo budget? Non si può annullare.')) return;
+    persistArchive(archive.filter(a => a.id !== id));
+    if (cloud.email) cloudCall(() => cloudApi.deleteRow(id));
+  };
+
   const performReset = () => {
+    persistArchive(stashCurrent(archive));
+    startFresh();
+    setIsResetModalOpen(false);
+  };
+
+  const startFresh = () => {
     let base = getChartOfAccountsTemplate();
     try {
       const custom = localStorage.getItem(CUSTOM_TEMPLATE_KEY);
@@ -232,7 +347,6 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null }
     }));
     applySnapshot({ projectId: newId('prj'), projectTitle: t.newProject, fringes: DEFAULT_FRINGES, categories: cats,
       availableBudget: null, globals: DEFAULT_GLOBALS, markups: DEFAULT_MARKUPS });
-    setIsResetModalOpen(false);
   };
 
   const handleSaveTemplate = () => {
@@ -267,6 +381,8 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null }
         onResetBudget={() => setIsResetModalOpen(true)}
         onSaveTemplate={handleSaveTemplate}
         onBackToSuite={onBack}
+        cloud={cloud}
+        onOpenAccount={() => setIsAccountOpen(true)}
         onClose={() => setIsSidebarOpen(false)}
       />
 
@@ -351,8 +467,10 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null }
             <SavedBudgetsList
               archive={archive}
               onLoad={handleLoadBudget}
-              onRename={(id, title) => persistArchive(archive.map(a => a.id === id ? { ...a, title } : a))}
-              onDelete={id => { if (confirm('Eliminare definitivamente questo budget salvato?')) persistArchive(archive.filter(a => a.id !== id)); }}
+              onRename={handleRename}
+              onDelete={handleDelete}
+              signedIn={!!cloud.email}
+              onOpenAccount={() => setIsAccountOpen(true)}
               onBack={() => goTo('topsheet')}
             />
           )}
@@ -369,6 +487,11 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null }
             <button onClick={performReset} className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-slate-900 hover:bg-slate-700">Crea nuovo</button>
           </div>
         </Modal>
+      )}
+
+      {isAccountOpen && (
+        <AccountModal cloud={cloud} recovery={authReturn === 'recovery'} onSignedIn={syncAfterLogin}
+          onSignOut={handleSignOut} onClose={() => setIsAccountOpen(false)} />
       )}
 
       {isAddFolderModalOpen && (
@@ -391,19 +514,6 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null }
           </div>
         </Modal>
       )}
-    </div>
-  );
-};
-
-export const Modal: React.FC<{ onClose: () => void; children: React.ReactNode }> = ({ onClose, children }) => {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-4 bg-slate-900/40" onClick={onClose}>
-      <div role="dialog" aria-modal="true" className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" onClick={e => e.stopPropagation()}>{children}</div>
     </div>
   );
 };

@@ -1,5 +1,6 @@
 import React from 'react';
 import { BudgetSummary, formatEUR } from '../utils/calculations';
+import type { CloudState } from './AccountModal';
 
 export type BudgetView = 'topsheet' | 'settings' | 'report' | 'archive';
 
@@ -12,6 +13,8 @@ interface SidebarProps {
   onResetBudget: () => void;
   onSaveTemplate: () => void;
   onBackToSuite: () => void;
+  cloud: CloudState;
+  onOpenAccount: () => void;
   onClose: () => void;
 }
 
@@ -28,7 +31,7 @@ const NAV: { key: BudgetView; label: string; d: string }[] = [
   { key: 'archive', label: 'Archivio versioni', d: 'M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4' },
 ];
 
-const Sidebar: React.FC<SidebarProps> = ({ view, summary, isOpen, onNavigate, onArchiveBudget, onResetBudget, onSaveTemplate, onBackToSuite, onClose }) => {
+const Sidebar: React.FC<SidebarProps> = ({ view, summary, isOpen, onNavigate, onArchiveBudget, onResetBudget, onSaveTemplate, onBackToSuite, cloud, onOpenAccount, onClose }) => {
   const net = summary.net || 1;
   const go = (v: BudgetView) => { onNavigate(v); onClose(); };
 
@@ -76,6 +79,14 @@ const Sidebar: React.FC<SidebarProps> = ({ view, summary, isOpen, onNavigate, on
         </nav>
 
         <div className="mt-auto p-3 border-t border-slate-200 space-y-0.5">
+          <button onClick={() => { onOpenAccount(); onClose(); }}
+            className="w-full flex items-center gap-3 px-3 py-2 mb-1 rounded-lg text-sm text-left hover:bg-slate-50">
+            <span className={`w-2 h-2 rounded-full shrink-0 ${!cloud.email ? 'bg-slate-300' : cloud.status === 'error' ? 'bg-red-500' : cloud.status === 'syncing' ? 'bg-amber-400' : 'bg-emerald-500'}`} />
+            <span className="min-w-0">
+              <span className="block truncate font-medium text-slate-700">{cloud.email || 'Salva online'}</span>
+              <span className="block text-[11px] text-slate-400">{!cloud.email ? 'Ora solo su questo dispositivo' : cloud.status === 'error' ? 'Errore di salvataggio' : cloud.status === 'syncing' ? 'Salvataggio…' : 'Salvato online'}</span>
+            </span>
+          </button>
           <button onClick={() => { onArchiveBudget(); onClose(); }} className="tutorial-budget-save w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-600 hover:bg-slate-50">
             <Icon d="M5 5a2 2 0 012-2h7l5 5v11a2 2 0 01-2 2H7a2 2 0 01-2-2V5zm4 0v4h6" />Salva versione
           </button>

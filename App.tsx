@@ -15,6 +15,11 @@ const App: React.FC = () => {
   const [selectedProductionId, setSelectedProductionId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [sharedBudgetId, setSharedBudgetId] = useState<string | null>(null);
+  // ritorno dai link email dell'account SmartSet (conferma / reset password)
+  const [authReturn] = useState<'recovery' | 'confirmed' | null>(() => {
+    const q = new URLSearchParams(window.location.search);
+    return q.has('sb_recovery') ? 'recovery' : q.has('sb_confirmed') ? 'confirmed' : null;
+  });
   const { theme, setTheme, language, setLanguage, t } = useSettings();
   const { startTutorial } = useTutorial();
 
@@ -26,6 +31,11 @@ const App: React.FC = () => {
         const urlParams = new URLSearchParams(window.location.search);
         const sharedId = urlParams.get('sharedId');
         
+        if (urlParams.has('sb_recovery') || urlParams.has('sb_confirmed')) {
+          setCurrentView('budget');
+          return;
+        }
+
         if (sharedId) {
           setSharedBudgetId(sharedId);
           setCurrentView('budget');
@@ -59,7 +69,7 @@ const App: React.FC = () => {
 
   return (
     <>
-      {currentView === 'budget' && <BudgetApp onBack={() => navigate('hub')} sharedBudgetId={sharedBudgetId} />}
+      {currentView === 'budget' && <BudgetApp onBack={() => navigate('hub')} sharedBudgetId={sharedBudgetId} authReturn={authReturn} />}
       {currentView === 'cashflow-home' && <CashflowHome onSelect={(id) => navigate('cashflow-dashboard', id)} onBack={() => navigate('hub')} />}
       {currentView === 'cashflow-dashboard' && selectedProductionId && <CashflowDashboard productionId={selectedProductionId} onBack={() => navigate('cashflow-home')} />}
       
