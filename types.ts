@@ -48,6 +48,22 @@ export interface Account {
   notes?: string;
   /** Voce MiC del conto; assente = quella della categoria */
   mic?: string;
+  /** Spese effettive registrate sul conto (consuntivo) */
+  costs?: Cost[];
+  /** Stima finale del conto a fine produzione; assente = max(budget, speso) */
+  forecast?: number | null;
+}
+
+export interface Cost {
+  id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  supplier: string;
+  description: string;
+  /** Numero fattura / documento */
+  doc?: string;
+  /** Costo per la produzione, IVA esclusa */
+  amount: number;
 }
 
 export interface Category {

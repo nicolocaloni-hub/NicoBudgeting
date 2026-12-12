@@ -4,6 +4,7 @@ import autoTable from 'jspdf-autotable';
 import { Category, Account, Markup } from '../types';
 import { BudgetSummary, formatEUR } from '../utils/calculations';
 import { MIC_SECTIONS, MIC_VOCI, ABOVE_THE_LINE, computeMic, defaultCategoryMic, defaultMarkupMic, micName } from '../utils/mic';
+import { actualCategories } from '../utils/actuals';
 
 interface Props {
   projectTitle: string;
@@ -32,8 +33,15 @@ const VoceSelect: React.FC<{ value: string; onChange: (v: string) => void; inher
 );
 
 const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, onUpdateCategory, onUpdateAccount, onMarkups }) => {
-  const markupAmounts = useMemo(() => summary.markups.map(m => ({ ...m, mic: markups.find(x => x.id === m.id)?.mic })), [summary.markups, markups]);
-  const mic = useMemo(() => computeMic(categories, markupAmounts), [categories, markupAmounts]);
+  const [mode, setMode] = useState<'preventivo' | 'consuntivo'>('preventivo');
+  // a consuntivo: lo speso al posto del budget, maggiorazioni ricalcolate sullo speso, imprevisti esclusi
+  const source = useMemo(() => mode === 'preventivo' ? categories : actualCategories(categories), [mode, categories]);
+  const markupAmounts = useMemo(() => {
+    if (mode === 'preventivo') return summary.markups.map(m => ({ ...m, mic: markups.find(x => x.id === m.id)?.mic }));
+    const net = source.reduce((t, c) => t + c.total, 0);
+    return markups.filter(m => defaultMarkupMic(m) !== '7.4').map(m => ({ ...m, amount: Math.round(net * m.rate * 100) / 100 }));
+  }, [mode, summary.markups, markups, source]);
+  const mic = useMemo(() => computeMic(source, markupAmounts), [source, markupAmounts]);
   const [showAll, setShowAll] = useState(false);
   const [openCat, setOpenCat] = useState<string | null>(null);
   const allOk = mic.checks.every(c => c.ok) && mic.unassigned.total === 0;
@@ -49,7 +57,7 @@ const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, 
     const csv = '﻿' + lines.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    a.download = `${projectTitle.toLowerCase().replace(/\s+/g, '_')}_piano_costi_mic.csv`;
+    a.download = `${projectTitle.toLowerCase().replace(/\s+/g, '_')}_${mode}_mic.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   };
@@ -58,7 +66,7 @@ const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, 
     const doc = new jsPDF({ unit: 'pt', format: 'a4' });
     const eur = (n: number) => formatEUR(n);
     doc.setFont('helvetica', 'bold'); doc.setFontSize(14);
-    doc.text(`Piano dei costi – ${projectTitle}`, 40, 45);
+    doc.text(`Piano dei costi a ${mode} – ${projectTitle}`, 40, 45);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(110);
     doc.text(`Schema voci DGCA (Tabella B). Generato con Plan Budget Pro il ${new Date().toLocaleDateString('it-IT')}. Da verificare prima del deposito su DGCOL.`, 40, 60);
     const body: (string | { content: string; styles: object })[][] = [];
@@ -78,15 +86,21 @@ const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, 
     autoTable(doc, { startY: y, head: [['Verifica massimali', 'Importo', 'Limite', 'Esito']], theme: 'plain',
       body: mic.checks.map(c => [c.label, eur(c.amount), eur(c.limit), c.ok ? 'OK' : 'OLTRE IL LIMITE']),
       styles: { fontSize: 8, cellPadding: 3 }, headStyles: { fillColor: [15, 23, 42], textColor: 255 } });
-    doc.save(`${projectTitle.toLowerCase().replace(/\s+/g, '_')}_piano_costi_mic.pdf`);
+    doc.save(`${projectTitle.toLowerCase().replace(/\s+/g, '_')}_${mode}_mic.pdf`);
   };
 
   return (
     <div className="max-w-5xl mx-auto px-3 md:px-6 py-6 space-y-6">
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex-1 min-w-[240px]">
-          <h1 className="text-xl font-bold tracking-tight">Preventivo MiC</h1>
+          <h1 className="text-xl font-bold tracking-tight">{mode === 'preventivo' ? 'Preventivo' : 'Consuntivo'} MiC</h1>
           <p className="text-sm text-slate-500">Il budget riletto con le voci del piano dei costi DGCA e i massimali del tax credit produzione.</p>
+        </div>
+        <div className="flex rounded-lg border border-slate-200 bg-white p-0.5 text-sm" role="tablist">
+          {(['preventivo', 'consuntivo'] as const).map(m => (
+            <button key={m} role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
+              className={`px-3 h-8 rounded-md capitalize ${mode === m ? 'bg-slate-900 text-white font-medium' : 'text-slate-600 hover:bg-slate-50'}`}>{m}</button>
+          ))}
         </div>
         <button onClick={exportCsv} className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-sm font-medium hover:bg-slate-50">Esporta CSV</button>
         <button onClick={exportPdf} className="h-9 px-3 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-700">Esporta PDF</button>

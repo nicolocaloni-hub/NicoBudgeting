@@ -6,6 +6,7 @@ import BudgetReport from './BudgetReport';
 import SavedBudgetsList from './SavedBudgetsList';
 import SettingsPanel from './SettingsPanel';
 import MicView from './MicView';
+import ActualsView from './ActualsView';
 import Modal from './Modal';
 import AccountModal, { CloudState } from './AccountModal';
 import * as cloudApi from '../utils/cloud';
@@ -537,6 +538,11 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
               globals={globals} fringes={fringes} markups={markups} availableBudget={availableBudget} summary={summary}
               onGlobals={setGlobals} onFringes={setFringes} onMarkups={setMarkups} onAvailableBudget={setAvailableBudget}
             />
+          )}
+
+          {view === 'actuals' && (
+            <ActualsView projectTitle={projectTitle} categories={computed}
+              onUpdateAccount={(catId, accId, patch) => setCategories(prev => mapAccount(prev, catId, accId, a => ({ ...a, ...patch })))} />
           )}
 
           {view === 'mic' && (
