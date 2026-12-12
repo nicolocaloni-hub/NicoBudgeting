@@ -271,7 +271,7 @@ const AccountSheet: React.FC<BudgetTableProps & { category: Category; account: A
   const set = (lineId: string, field: keyof BudgetLine, v: string | string[]) => onUpdateLine(category.id, account.id, lineId, field, v);
 
   const focusCell = (lineId: string, field: Field) => {
-    const el = tableRef.current?.querySelector<HTMLInputElement>(`[data-cell="${lineId}:${field}"]`);
+    const el = Array.from(tableRef.current?.querySelectorAll<HTMLInputElement>(`[data-cell="${lineId}:${field}"]`) || []).find(x => x.offsetParent !== null);
     if (el) { el.focus(); el.select(); return true; }
     return false;
   };
@@ -307,7 +307,8 @@ const AccountSheet: React.FC<BudgetTableProps & { category: Category; account: A
         </div>
       </div>
 
-      <div ref={tableRef} className="bg-white rounded-xl border border-slate-200 overflow-x-auto relative">
+      <div ref={tableRef}>
+      <div className="hidden md:block bg-white rounded-xl border border-slate-200 overflow-x-auto relative">
         <span className="absolute left-0 top-0 bottom-0 w-1 z-20" style={{ background: color }} />
         <table className="w-full min-w-[780px] text-sm border-collapse">
           <colgroup>
@@ -379,6 +380,63 @@ const AccountSheet: React.FC<BudgetTableProps & { category: Category; account: A
         </table>
       </div>
 
+      {/* sotto md: una scheda per voce al posto della tabella da 780px */}
+      <div className="md:hidden space-y-2">
+        {account.lines.map((line, idx) => {
+          const applied = fringes.filter(f => line.fringeIds.includes(f.id));
+          return (
+            <div key={line.id} className="bg-white rounded-xl border border-slate-200 p-3 relative" style={{ borderLeft: `4px solid ${color}` }}>
+              <div className="flex items-start gap-2">
+                <span className="pt-2 font-mono text-[11px] text-slate-300 w-5 shrink-0">{idx + 1}</span>
+                <input data-cell={`${line.id}:description`} value={line.description} placeholder="Descrizione voce" onKeyDown={e => onKey(e, idx, 'description')}
+                  onChange={e => set(line.id, 'description', e.target.value)} className={cellCls + ' text-left flex-1 min-w-0 font-medium'} aria-label="Descrizione" />
+                <div className="text-right shrink-0">
+                  <div className="h-8 leading-8 font-mono tabular-nums font-semibold">{formatEUR(line.total)}</div>
+                  {!!line.fringeTotal && <div className="-mt-1 text-[11px] font-mono tabular-nums text-indigo-500">oneri {formatEUR(line.fringeTotal)}</div>}
+                </div>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                {([['amount', 'Q.tà'], ['multiplierX', '×'], ['rate', 'Tariffa €']] as [Field, string][]).map(([f, label]) => (
+                  <label key={f} className="text-[11px] text-slate-400">{label}
+                    <NumInput line={line} field={f} idx={idx} globals={globals} onKey={onKey} set={set} boxed />
+                  </label>
+                ))}
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <label className="text-[11px] text-slate-400">Unità
+                  <select value={line.unit || ''} onChange={e => set(line.id, 'unit', e.target.value)}
+                    className="mt-0.5 w-full h-9 rounded-md border border-slate-200 bg-white px-1.5 text-sm text-slate-700">
+                    {UNITS.map(u => <option key={u.value} value={u.value}>{u.label}</option>)}
+                  </select>
+                </label>
+                <div className="text-[11px] text-slate-400 relative">Oneri
+                  <button onClick={() => setFringeMenu(fringeMenu === line.id ? null : line.id)}
+                    className={`mt-0.5 h-9 w-full rounded-md border px-2 text-left text-sm truncate ${applied.length ? 'border-indigo-200 bg-indigo-50 text-indigo-700 font-medium' : 'border-slate-200 text-slate-400'}`}>
+                    {applied.length ? applied.map(f => `${(f.rate * 100).toLocaleString('it-IT')}%`).join(' + ') : 'nessuno'}
+                  </button>
+                  {fringeMenu === line.id && (
+                    <FringeMenu fringes={fringes} selected={line.fringeIds} onClose={() => setFringeMenu(null)} onManage={onOpenSettings}
+                      onToggle={id => set(line.id, 'fringeIds', line.fringeIds.includes(id) ? line.fringeIds.filter(x => x !== id) : [...line.fringeIds, id])} />
+                  )}
+                </div>
+              </div>
+              <div className="mt-2 flex justify-end gap-1">
+                <button onClick={() => onDuplicateLine(category.id, account.id, line.id)} className="h-9 px-3 rounded-lg text-xs text-slate-600 border border-slate-200">Duplica</button>
+                <button onClick={() => onDeleteLine(category.id, account.id, line.id)} className="h-9 px-3 rounded-lg text-xs text-red-600 border border-red-100">Elimina</button>
+              </div>
+            </div>
+          );
+        })}
+        <button onClick={() => focusOrQueue(onAddLine(category.id, account.id), 'description')}
+          className="w-full h-11 rounded-xl border border-dashed border-indigo-300 text-sm text-indigo-600 font-medium">+ Nuova voce</button>
+        <div className="bg-white rounded-xl border border-slate-200 px-4 py-2 text-sm">
+          <div className="flex justify-between text-xs text-slate-500 py-1"><span>Costi diretti</span><span className="font-mono tabular-nums">{formatEUR(direct)}</span></div>
+          <div className="flex justify-between text-xs text-slate-500 py-1"><span>Oneri</span><span className="font-mono tabular-nums">{formatEUR(fr)}</span></div>
+          <div className="flex justify-between font-semibold py-1.5 border-t border-slate-200 mt-1"><span>Totale conto {account.code}</span><span className="font-mono tabular-nums">{formatEUR(account.total)}</span></div>
+        </div>
+      </div>
+      </div>
+
       <div className="rounded-xl border border-dashed border-slate-300 px-4 py-3 text-xs text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-2">
         <span>Nei campi numerici puoi scrivere formule: <code className="font-mono text-slate-700">3x150</code>, <code className="font-mono text-slate-700">1.200,50</code>, <code className="font-mono text-slate-700">SETTIMANE*5</code>. Globali:</span>
         {globals.map(g => (
@@ -394,22 +452,27 @@ const AccountSheet: React.FC<BudgetTableProps & { category: Category; account: A
 
 const cellCls = 'w-full h-8 rounded-md bg-transparent px-2 text-sm outline-none hover:bg-slate-100 focus:bg-white focus:ring-1 focus:ring-indigo-400';
 
-const NumCell: React.FC<{
+type NumProps = {
   line: BudgetLine; field: Field; idx: number; globals: GlobalVar[];
   onKey: (e: React.KeyboardEvent<HTMLInputElement>, idx: number, f: Field) => void;
   set: (lineId: string, field: keyof BudgetLine, v: string) => void;
-}> = ({ line, field, idx, globals, onKey, set }) => {
+  boxed?: boolean;
+};
+
+const NumCell: React.FC<NumProps> = props => <td className="px-1 py-1"><NumInput {...props} /></td>;
+
+const NumInput: React.FC<NumProps> = ({ line, field, idx, globals, onKey, set, boxed }) => {
   const raw = String(line[field] ?? '');
   const formula = isFormula(raw);
   const val = evaluate(raw, globals);
   const invalid = formula && val === 0 && raw.trim() !== '0';
   return (
-    <td className="px-1 py-1">
+    <>
       <input data-cell={`${line.id}:${field}`} value={raw} inputMode={formula ? 'text' : 'decimal'} onKeyDown={e => onKey(e, idx, field)}
         onChange={e => set(line.id, field, e.target.value)} aria-label={field}
-        className={`${cellCls} text-right font-mono tabular-nums ${field === 'rate' ? 'text-slate-900 font-medium' : 'text-slate-700'} ${invalid ? 'ring-1 ring-red-300 bg-red-50' : ''}`} />
+        className={`${cellCls} ${boxed ? 'mt-0.5 h-9 border border-slate-200' : ''} text-right font-mono tabular-nums ${field === 'rate' ? 'text-slate-900 font-medium' : 'text-slate-700'} ${invalid ? 'ring-1 ring-red-300 bg-red-50' : ''}`} />
       {formula && <div className={`-mt-0.5 pr-2 text-right font-mono text-[11px] ${invalid ? 'text-red-500' : 'text-slate-400'}`}>{invalid ? 'formula?' : `= ${val.toLocaleString('it-IT', { maximumFractionDigits: 2 })}`}</div>}
-    </td>
+    </>
   );
 };
 
