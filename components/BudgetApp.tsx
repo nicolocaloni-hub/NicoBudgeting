@@ -8,6 +8,8 @@ import SettingsPanel from './SettingsPanel';
 import MicView from './MicView';
 import ActualsView from './ActualsView';
 import CompareView from './CompareView';
+import ImportModal from './ImportModal';
+import { mergeImport, type ImportedLine } from '../utils/importBudget';
 import Modal from './Modal';
 import AccountModal, { CloudState } from './AccountModal';
 import * as cloudApi from '../utils/cloud';
@@ -108,6 +110,7 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   const [isAccountOpen, setIsAccountOpen] = useState(authReturn !== null);
   const [conflict, setConflict] = useState<cloudApi.CloudRow | null>(null);
   const [compareWith, setCompareWith] = useState<ArchiveEntry | null>(null);
+  const [isImportOpen, setIsImportOpen] = useState(false);
   // ultimo stato sincronizzato per budget su questo dispositivo (sopravvive ai ricaricamenti)
   const syncMeta = useRef<Record<string, SyncMeta>>((() => {
     try { return JSON.parse(localStorage.getItem(SYNC_META_KEY) || '{}'); } catch { return {}; }
@@ -381,6 +384,15 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   };
 
   // --- Archivio ---
+  const handleImport = (lines: ImportedLine[], mode: 'replace' | 'append') => {
+    // copia di sicurezza: l'import può sostituire voci esistenti
+    const backup: ArchiveEntry = { ...currentEntry, id: 'sav-' + Date.now(), kind: 'version', title: `${projectTitle} (prima dell'import)` };
+    persistArchive([backup, ...archive]);
+    if (cloud.email) cloudCall(() => cloudApi.pushRow(entryToRow(backup, 'version')));
+    setCategories(prev => mergeImport(prev, lines, mode));
+    setNav({ type: 'root' });
+  };
+
   const handleArchiveBudget = () => {
     const version: ArchiveEntry = { ...currentEntry, id: 'sav-' + Date.now(), kind: 'version' };
     persistArchive([version, ...archive]);
@@ -530,6 +542,7 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
               onDeleteLine={deleteLine}
               onAddAccount={addAccount}
               onAddCategory={() => setIsAddFolderModalOpen(true)}
+              onImport={() => setIsImportOpen(true)}
               onUpdateCategory={(catId, patch) => setCategories(prev => prev.map(c => c.id === catId ? { ...c, ...patch } : c))}
               onUpdateAccount={(catId, accId, patch) => setCategories(prev => mapAccount(prev, catId, accId, a => ({ ...a, ...patch })))}
               onDeleteAccount={(catId, accId) => setCategories(prev => prev.map(c => c.id === catId ? { ...c, accounts: c.accounts.filter(a => a.id !== accId) } : c))}
@@ -625,6 +638,8 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
           </div>
         </Modal>
       )}
+
+      {isImportOpen && <ImportModal globals={globals} onImport={handleImport} onClose={() => setIsImportOpen(false)} />}
 
       {isAccountOpen && (
         <AccountModal cloud={cloud} recovery={authReturn === 'recovery'} onSignedIn={syncAfterLogin}

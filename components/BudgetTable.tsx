@@ -20,6 +20,7 @@ interface BudgetTableProps {
   onDeleteLine: (catId: string, accId: string, lineId: string) => void;
   onAddAccount: (catId: string) => string;
   onAddCategory: () => void;
+  onImport: () => void;
   onUpdateCategory: (catId: string, patch: Partial<Category>) => void;
   onUpdateAccount: (catId: string, accId: string, patch: Partial<Account>) => void;
   onDeleteAccount: (catId: string, accId: string) => void;
@@ -79,7 +80,7 @@ const BudgetTable: React.FC<BudgetTableProps> = (props) => {
 
 /* ───────────────────────── TOP SHEET ───────────────────────── */
 
-const TopSheet: React.FC<BudgetTableProps> = ({ categories, summary, onNavigate, onAddCategory, onOpenSettings }) => {
+const TopSheet: React.FC<BudgetTableProps> = ({ categories, summary, onNavigate, onAddCategory, onImport, onOpenSettings }) => {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const visible = useMemo(() => !q ? categories : categories.filter(c =>
@@ -121,6 +122,7 @@ const TopSheet: React.FC<BudgetTableProps> = ({ categories, summary, onNavigate,
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Cerca codice, conto o voce…" aria-label="Cerca"
             className="w-full h-10 pl-9 pr-3 rounded-lg border border-slate-200 bg-white text-sm outline-none focus:ring-2 focus:ring-indigo-500/30" />
         </div>
+        <button onClick={onImport} className="h-10 px-3 rounded-lg border border-slate-200 bg-white text-sm font-medium hover:bg-slate-50 shrink-0" title="Importa da Excel o CSV">Importa</button>
         <button onClick={onAddCategory} className="tutorial-budget-add-category h-10 px-4 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-700 shrink-0">+ Categoria</button>
       </div>
 
