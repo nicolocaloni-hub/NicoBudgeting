@@ -16,7 +16,8 @@ interface SavedBudgetsListProps {
 const SavedBudgetsList: React.FC<SavedBudgetsListProps> = ({ archive, signedIn, onLoad, onRename, onDelete, onOpenAccount, onCompare }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [tempTitle, setTempTitle] = useState('');
-  const budgets = archive.filter(a => a.kind === 'budget');
+  const budgets = archive.filter(a => a.kind === 'budget' && !a.ownerId);
+  const shared = archive.filter(a => a.kind === 'budget' && a.ownerId);
   const versions = archive.filter(a => a.kind !== 'budget');
 
   const confirmRename = (id: string) => {
@@ -34,18 +35,20 @@ const SavedBudgetsList: React.FC<SavedBudgetsListProps> = ({ archive, signedIn, 
         ) : (
           <div className="text-sm font-semibold truncate">{entry.title}</div>
         )}
-        <div className="text-xs text-slate-400">{entry.date}</div>
+        <div className="text-xs text-slate-400">{entry.ownerId ? `${entry.ownerEmail || 'Condiviso'} · ${entry.role === 'edit' ? 'può modificare' : 'sola lettura'} · ` : ''}{entry.date}</div>
       </div>
       <span className="font-mono tabular-nums text-sm text-slate-700 shrink-0">{formatEUR(entry.total, 0)}</span>
       <div className="flex items-center gap-1 shrink-0">
         <button onClick={() => onCompare(entry)} className="px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 border border-slate-200 hover:bg-slate-50" title="Confronta col budget attuale">Confronta</button>
         <button onClick={() => onLoad(entry)} className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-slate-900 hover:bg-slate-700">Apri</button>
+        {!entry.ownerId && <>
         <button onClick={() => { setEditingId(entry.id); setTempTitle(entry.title); }} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100" aria-label={`Rinomina ${entry.title}`} title="Rinomina">
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15.232 5.232l3.536 3.536M4 20h4L18.5 9.5a2.5 2.5 0 00-3.536-3.536L4.5 16.5 4 20z" /></svg>
         </button>
         <button onClick={() => onDelete(entry.id)} className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50" aria-label={`Elimina ${entry.title}`} title="Elimina">
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
         </button>
+        </>}
       </div>
     </div>
   );
@@ -75,6 +78,7 @@ const SavedBudgetsList: React.FC<SavedBudgetsListProps> = ({ archive, signedIn, 
       )}
 
       {signedIn && section("Altri budget", "Progetti vivi: riaprendoli continui a modificarli.", budgets, "Nessun altro budget. Con «Nuovo budget» quello attuale resta qui.")}
+      {signedIn && shared.length > 0 && section("Condivisi con me", "Budget di altri account SmartSet. Chi lo possiede decide se puoi modificarlo.", shared, "")}
       {section("Versioni salvate", "Copie congelate (es. versione inviata alla Film Commission). Aprirne una crea una copia modificabile.", versions, "Nessuna versione. Usa «Salva versione» nel menu.")}
     </div>
   );

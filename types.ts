@@ -54,6 +54,13 @@ export interface Account {
   forecast?: number | null;
 }
 
+/** Budget di un altro account aperto tramite condivisione */
+export interface SharedInfo {
+  ownerId: string;
+  role: 'view' | 'edit';
+  ownerEmail: string;
+}
+
 /** Piano di Scheduling Pro collegato al budget */
 export interface ScheduleLink {
   projectId: string;
@@ -92,6 +99,10 @@ export interface ArchiveEntry {
   /** updated_at della riga online, se viene dall'account */
   updatedAt?: string;
   schedule?: ScheduleLink | null;
+  /** budget di un altro utente (Condivisi con me) */
+  ownerId?: string;
+  role?: 'view' | 'edit';
+  ownerEmail?: string;
   title: string;
   date: string;
   total: number;

@@ -16,6 +16,10 @@ const TABLE = 'budget_projects';
 export type CloudKind = 'budget' | 'version';
 export interface CloudRow {
   project_id: string;
+  /** proprietario della riga; presente se letto con pullAll */
+  user_id?: string;
+  /** budget di un altro utente condiviso con me */
+  owner?: { id: string; role: 'view' | 'edit'; email: string };
   kind: CloudKind;
   name: string;
   total: number;
@@ -62,14 +66,27 @@ export async function signOut(): Promise<void> {
   fail((await supabase.auth.signOut()).error);
 }
 
+const myId = async () => (await supabase.auth.getSession()).data.session?.user.id || '';
+
+/** Miei budget e versioni, più i budget che altri hanno condiviso con me (marcati con owner). */
 export async function pullAll(): Promise<CloudRow[]> {
-  const { data, error } = await supabase.from(TABLE).select('project_id,kind,name,total,data,updated_at').order('updated_at', { ascending: false });
-  fail(error);
-  return (data || []) as CloudRow[];
+  const [me, rowsRes, sharesRes] = await Promise.all([
+    myId(),
+    supabase.from(TABLE).select('user_id,project_id,kind,name,total,data,updated_at').order('updated_at', { ascending: false }),
+    supabase.from('budget_shares').select('owner_id,project_id,role,owner_email'),
+  ]);
+  fail(rowsRes.error); fail(sharesRes.error);
+  const shares = (sharesRes.data || []) as { owner_id: string; project_id: string; role: 'view' | 'edit'; owner_email: string }[];
+  return ((rowsRes.data || []) as CloudRow[]).map(r => {
+    if (!r.user_id || r.user_id === me) return r;
+    const s = shares.find(x => x.owner_id === r.user_id && x.project_id === r.project_id);
+    return { ...r, owner: { id: r.user_id, role: s?.role || 'view', email: s?.owner_email || '' } };
+  });
 }
 
-export async function fetchRow(projectId: string): Promise<CloudRow | null> {
-  const { data, error } = await supabase.from(TABLE).select('project_id,kind,name,total,data,updated_at').eq('project_id', projectId).maybeSingle();
+export async function fetchRow(projectId: string, ownerId?: string): Promise<CloudRow | null> {
+  const { data, error } = await supabase.from(TABLE).select('project_id,kind,name,total,data,updated_at')
+    .eq('user_id', ownerId || await myId()).eq('project_id', projectId).maybeSingle();
   fail(error);
   return (data as CloudRow) || null;
 }
@@ -80,8 +97,18 @@ export type PushResult = { ok: true; at: string } | { ok: false; remote: CloudRo
  * Salva solo se la riga online è ancora quella vista l'ultima volta (knownAt = updated_at noto).
  * Se un altro dispositivo l'ha cambiata nel frattempo restituisce la versione online, senza sovrascriverla.
  */
-export async function pushGuarded(row: Omit<CloudRow, 'updated_at'>, knownAt: string | null): Promise<PushResult> {
+export async function pushGuarded(row: Omit<CloudRow, 'updated_at'>, knownAt: string | null, ownerId?: string): Promise<PushResult> {
   const at = new Date().toISOString();
+  if (ownerId) {
+    // budget condiviso: si aggiorna solo la riga del proprietario, mai crearne una copia
+    const { data, error } = await supabase.from(TABLE).update({ name: row.name, total: row.total, data: row.data, updated_at: at })
+      .eq('user_id', ownerId).eq('project_id', row.project_id).eq('updated_at', knownAt || '').select('updated_at');
+    fail(error);
+    if (data && data.length) return { ok: true, at: (data[0] as { updated_at: string }).updated_at };
+    const remote = await fetchRow(row.project_id, ownerId);
+    if (!remote) throw new Error('Non hai più accesso a questo budget condiviso.');
+    return { ok: false, remote };
+  }
   if (!knownAt) {
     const { data, error } = await supabase.from(TABLE).insert({ ...row, updated_at: at }).select('updated_at').single();
     if (error?.code === '23505') {
@@ -92,7 +119,7 @@ export async function pushGuarded(row: Omit<CloudRow, 'updated_at'>, knownAt: st
     return { ok: true, at: (data as { updated_at: string }).updated_at };
   }
   const { data, error } = await supabase.from(TABLE).update({ ...row, updated_at: at })
-    .eq('project_id', row.project_id).eq('updated_at', knownAt).select('updated_at');
+    .eq('user_id', await myId()).eq('project_id', row.project_id).eq('updated_at', knownAt).select('updated_at');
   fail(error);
   if (data && data.length) return { ok: true, at: (data[0] as { updated_at: string }).updated_at };
   const remote = await fetchRow(row.project_id);
@@ -109,11 +136,36 @@ export async function pushRow(row: Omit<CloudRow, 'updated_at'>): Promise<string
 }
 
 export async function renameRow(projectId: string, name: string): Promise<void> {
-  fail((await supabase.from(TABLE).update({ name }).eq('project_id', projectId)).error);
+  fail((await supabase.from(TABLE).update({ name }).eq('user_id', await myId()).eq('project_id', projectId)).error);
 }
 
 export async function deleteRow(projectId: string): Promise<void> {
-  fail((await supabase.from(TABLE).delete().eq('project_id', projectId)).error);
+  const me = await myId();
+  fail((await supabase.from(TABLE).delete().eq('user_id', me).eq('project_id', projectId)).error);
+  fail((await supabase.from('budget_shares').delete().eq('owner_id', me).eq('project_id', projectId)).error);
+}
+
+// --- Condivisione ---
+export interface Share { email: string; role: 'view' | 'edit' }
+
+export async function listShares(projectId: string): Promise<Share[]> {
+  const { data, error } = await supabase.from('budget_shares').select('email,role').eq('owner_id', await myId()).eq('project_id', projectId).order('created_at');
+  fail(error);
+  return (data || []) as Share[];
+}
+
+export async function addShare(projectId: string, email: string, role: Share['role'], ownerEmail: string): Promise<void> {
+  const clean = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) throw new Error('Indirizzo email non valido.');
+  if (clean === ownerEmail.toLowerCase()) throw new Error('È il tuo indirizzo.');
+  const { error } = await supabase.from('budget_shares')
+    .upsert({ project_id: projectId, email: clean, role, owner_email: ownerEmail }, { onConflict: 'owner_id,project_id,email' });
+  if (error?.code === '42501') throw new Error('Salva prima il budget online (un attimo dopo l\'accesso) e riprova.');
+  fail(error);
+}
+
+export async function removeShare(projectId: string, email: string): Promise<void> {
+  fail((await supabase.from('budget_shares').delete().eq('owner_id', await myId()).eq('project_id', projectId).eq('email', email)).error);
 }
 
 export async function updatePassword(password: string): Promise<void> {
