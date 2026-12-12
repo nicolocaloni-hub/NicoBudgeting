@@ -5,6 +5,13 @@ import { Category, Account, Markup } from '../types';
 import { BudgetSummary, formatEUR } from '../utils/calculations';
 import { MIC_SECTIONS, MIC_VOCI, ABOVE_THE_LINE, computeMic, defaultCategoryMic, defaultMarkupMic, micName } from '../utils/mic';
 import { actualCategories } from '../utils/actuals';
+import { TAX_CREDIT_PRESETS, estimateTaxCredit } from '../utils/taxCredit';
+
+const TC_KEY = 'nicobudget_taxcredit_v1';
+// shortcut: tipologia e aliquota restano per browser, non per budget; spostarle nel budget se servono più tipologie insieme
+const loadTc = (): { preset: string; custom: number | null } => {
+  try { return { preset: 'film-indip', custom: null, ...JSON.parse(localStorage.getItem(TC_KEY) || '{}') }; } catch { return { preset: 'film-indip', custom: null }; }
+};
 
 interface Props {
   projectTitle: string;
@@ -42,6 +49,10 @@ const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, 
     return markups.filter(m => defaultMarkupMic(m) !== '7.4').map(m => ({ ...m, amount: Math.round(net * m.rate * 100) / 100 }));
   }, [mode, summary.markups, markups, source]);
   const mic = useMemo(() => computeMic(source, markupAmounts), [source, markupAmounts]);
+  const [tc, setTcState] = useState(loadTc);
+  const setTc = (v: typeof tc) => { setTcState(v); try { localStorage.setItem(TC_KEY, JSON.stringify(v)); } catch { /* storage non disponibile */ } };
+  const tcPreset = TAX_CREDIT_PRESETS.find(x => x.id === tc.preset) || TAX_CREDIT_PRESETS[0];
+  const credit = estimateTaxCredit(mic.eligible, tcPreset, tc.custom === null ? undefined : tc.custom / 100);
   const [showAll, setShowAll] = useState(false);
   const [openCat, setOpenCat] = useState<string | null>(null);
   const allOk = mic.checks.every(c => c.ok) && mic.unassigned.total === 0;
@@ -54,6 +65,7 @@ const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, 
     });
     lines.push(['', 'COSTO COMPLESSIVO DI PRODUZIONE', num(mic.cp), '', '']);
     lines.push(['', 'COSTO ELEGGIBILE STIMATO', num(mic.eligible), '', '']);
+    lines.push(['', `TAX CREDIT STIMATO (${(credit.effectiveRate * 100).toFixed(1)}%)`, num(credit.credit), '', tc.custom === null ? tcPreset.label : 'aliquota personalizzata']);
     const csv = '﻿' + lines.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -79,6 +91,7 @@ const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, 
     if (mic.unassigned.total) body.push(['?', 'Da assegnare', { content: eur(mic.unassigned.total), styles: { halign: 'right', textColor: [200, 0, 0] } }]);
     body.push(['', { content: 'COSTO COMPLESSIVO DI PRODUZIONE', styles: { fontStyle: 'bold' } }, { content: eur(mic.cp), styles: { fontStyle: 'bold', halign: 'right' } }]);
     body.push(['', 'Costo eleggibile stimato', { content: eur(mic.eligible), styles: { halign: 'right' } }]);
+    body.push(['', `Tax credit stimato (${(credit.effectiveRate * 100).toFixed(1)}%)`, { content: eur(credit.credit), styles: { halign: 'right' } }]);
     autoTable(doc, { startY: 75, head: [['Voce', 'Descrizione', 'Costo']], body, theme: 'plain',
       styles: { fontSize: 8, cellPadding: 3 }, headStyles: { fillColor: [15, 23, 42], textColor: 255 },
       columnStyles: { 0: { cellWidth: 40 }, 2: { cellWidth: 110, halign: 'right' } } });
@@ -115,6 +128,36 @@ const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, 
           {mic.unassigned.total > 0 && <div className="text-[11px] text-red-600">{formatEUR(mic.unassigned.total, 0)} senza voce MiC</div>}
         </div>
       </div>
+
+      <section className="bg-white rounded-xl border border-slate-200 p-4" aria-labelledby="tc-title">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="flex-1 min-w-[220px]">
+            <h2 id="tc-title" className="text-sm font-semibold">Tax credit stimato</h2>
+            <p className="text-xs text-slate-500">{tc.custom === null ? tcPreset.note : 'Aliquota personalizzata sul costo eleggibile.'}</p>
+          </div>
+          <label className="text-xs text-slate-500">Tipologia
+            <select value={tc.custom === null ? tc.preset : 'custom'} onChange={e => setTc(e.target.value === 'custom' ? { ...tc, custom: Math.round(credit.effectiveRate * 100) || 40 } : { preset: e.target.value, custom: null })}
+              className="mt-1 block h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-900">
+              {TAX_CREDIT_PRESETS.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}
+              <option value="custom">Personalizzata…</option>
+            </select>
+          </label>
+          {tc.custom !== null && (
+            <label className="text-xs text-slate-500">Aliquota %
+              <input type="number" min={0} max={60} step={0.5} value={tc.custom} onChange={e => setTc({ ...tc, custom: Math.min(60, Math.max(0, Number(e.target.value) || 0)) })}
+                className="mt-1 block h-9 w-24 rounded-lg border border-slate-200 px-2 text-sm text-slate-900 font-mono" />
+            </label>
+          )}
+        </div>
+        <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div><div className="text-[11px] text-slate-500">Credito</div><div className="font-mono tabular-nums text-lg font-semibold text-emerald-700">{formatEUR(credit.credit, 0)}</div><div className="text-[11px] text-slate-400">{(credit.effectiveRate * 100).toFixed(1)}% dell'eleggibile</div></div>
+          <div><div className="text-[11px] text-slate-500">70% all'approvazione</div><div className="font-mono tabular-nums text-lg">{formatEUR(credit.firstTranche, 0)}</div></div>
+          <div><div className="text-[11px] text-slate-500">30% a opera conclusa</div><div className="font-mono tabular-nums text-lg">{formatEUR(credit.balance, 0)}</div></div>
+          <div><div className="text-[11px] text-slate-500">Costo netto del credito</div><div className="font-mono tabular-nums text-lg">{formatEUR(mic.cp - credit.credit, 0)}</div></div>
+        </div>
+        {credit.belowMinimum && <p className="mt-2 text-xs text-red-600">Costo eleggibile sotto il minimo di 250.000 €: niente credito.</p>}
+        <p className="mt-3 text-[11px] text-slate-400">Stima su D.I. 225/2024 come modificato dal D.I. 141/2025 e D.M. tax credit internazionale 2024. Non sostituisce l'istruttoria DGCA né il parere del commercialista.</p>
+      </section>
 
       <section className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
         {mic.checks.map(c => (
