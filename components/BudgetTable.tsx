@@ -385,9 +385,9 @@ const AccountSheet: React.FC<BudgetTableProps & { category: Category; account: A
         {account.lines.map((line, idx) => {
           const applied = fringes.filter(f => line.fringeIds.includes(f.id));
           return (
-            <div key={line.id} className="bg-white rounded-xl border border-slate-200 p-3 relative" style={{ borderLeft: `4px solid ${color}` }}>
+            <div key={line.id} className="bg-white rounded-xl border border-slate-200 p-3 relative">
               <div className="flex items-start gap-2">
-                <span className="pt-2 font-mono text-[11px] text-slate-300 w-5 shrink-0">{idx + 1}</span>
+                <span className="pt-2 w-6 shrink-0 flex items-center gap-1 font-mono text-[11px] text-slate-400"><span className="w-1.5 h-1.5 rounded-full" style={{ background: color }} aria-hidden="true" />{idx + 1}</span>
                 <input data-cell={`${line.id}:description`} value={line.description} placeholder="Descrizione voce" onKeyDown={e => onKey(e, idx, 'description')}
                   onChange={e => set(line.id, 'description', e.target.value)} className={cellCls + ' text-left flex-1 min-w-0 font-medium'} aria-label="Descrizione" />
                 <div className="text-right shrink-0">
