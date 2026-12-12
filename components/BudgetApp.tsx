@@ -27,7 +27,8 @@ const DEFAULT_GLOBALS: GlobalVar[] = [
   { id: 'g3', name: 'PREP', value: 4, description: 'Settimane di preparazione' },
 ];
 const DEFAULT_FRINGES: Fringe[] = [
-  { id: 'f1', name: 'Contributi previdenziali', rate: 0.15, isAppliedByDefault: true, cap: null },
+  // aliquota FPLS a carico della produzione (utils/fringePresets.ts)
+  { id: 'f1', name: 'INPS spettacolo FPLS (datore)', rate: 0.2381, isAppliedByDefault: true, cap: null },
 ];
 const DEFAULT_MARKUPS: Markup[] = [
   { id: 'm1', name: 'Imprevisti', rate: 0.05 },

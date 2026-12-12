@@ -3,6 +3,7 @@ import { GlobalVar, Fringe, Markup, ScheduleLink } from '../types';
 import { BudgetSummary, evaluate, formatEUR } from '../utils/calculations';
 import { newId } from '../utils/template';
 import { listSchedules } from '../utils/cloud';
+import { FRINGE_PRESETS, FRINGE_PRESETS_CHECKED } from '../utils/fringePresets';
 import { applySchedule, summarizeSchedule, ScheduleSlice, SCHEDULE_TAG } from '../utils/schedule';
 
 interface Props {
@@ -180,6 +181,28 @@ const SettingsPanel: React.FC<Props> = ({ globals, fringes, markups, availableBu
             <Del onClick={() => confirm(`Eliminare "${f.name}"? Verrà tolto da tutte le righe.`) && onFringes(fringes.filter(x => x.id !== f.id))} label={`Elimina ${f.name}`} />
           </div>
         ))}
+        <div className="flex flex-wrap items-center gap-2 pt-2 text-sm">
+          <select value="" aria-label="Aggiungi un onere italiano" className="h-9 max-w-full rounded-lg border border-slate-200 bg-white px-2 text-sm"
+            onChange={e => {
+              const p = FRINGE_PRESETS[Number(e.target.value)];
+              if (!p) return;
+              if (fringes.some(f => f.name === p.name)) return;
+              onFringes([...fringes, { id: newId('f'), name: p.name, rate: p.rate, isAppliedByDefault: false, cap: null }]);
+            }}>
+            <option value="">+ Aggiungi un onere italiano…</option>
+            {FRINGE_PRESETS.map((p, i) => (
+              <option key={p.name} value={i} disabled={fringes.some(f => f.name === p.name)}>
+                {p.name} · {(p.rate * 100).toLocaleString('it-IT')}%
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-slate-400">Aliquote verificate a {FRINGE_PRESETS_CHECKED}: ricontrollale ogni anno col consulente del lavoro.</span>
+        </div>
+        <ul className="pt-1 space-y-0.5 text-[11px] text-slate-400">
+          {FRINGE_PRESETS.filter(p => fringes.some(f => f.name === p.name)).map(p => (
+            <li key={p.name}>{p.name}: {p.note} · <a href={p.source} target="_blank" rel="noreferrer" className="underline hover:text-indigo-600">fonte</a></li>
+          ))}
+        </ul>
       </Card>
 
       <Card title="Maggiorazioni sul totale" desc="Imprevisti, spese generali, fee di produzione: percentuali sul totale costi, mostrate in fondo al top sheet."
