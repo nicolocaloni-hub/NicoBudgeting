@@ -1,9 +1,12 @@
-import React, { createContext, useContext, useState, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useRef, useCallback, ReactNode } from 'react';
 import Joyride, { Step, CallBackProps, STATUS } from 'react-joyride';
 import { useSettings } from './SettingsContext';
+import { TOURS, TourId, resolveTourTarget, seenTours, markTourSeen } from '../utils/tours';
 
 interface TutorialContextType {
   startTutorial: (tutorialId: string) => void;
+  /** Avvia la guida della schermata solo la prima volta che la si apre. */
+  autoTutorial: (tutorialId: string) => void;
   stopTutorial: () => void;
 }
 
@@ -13,6 +16,8 @@ export const TutorialProvider: React.FC<{ children: ReactNode }> = ({ children }
   const { theme } = useSettings();
   const [run, setRun] = useState(false);
   const [steps, setSteps] = useState<Step[]>([]);
+  const [runKey, setRunKey] = useState(0);
+  const runningRef = useRef(false);
   
   const tutorials: Record<string, Step[]> = {
     hub: [
@@ -38,34 +43,6 @@ export const TutorialProvider: React.FC<{ children: ReactNode }> = ({ children }
         placement: 'left',
       }
     ],
-    budget: [
-      {
-        target: 'body',
-        content: 'Benvenuto nel Plan Budget Pro! Scopriamo le sue funzionalità.',
-        placement: 'center',
-        disableBeacon: true,
-      },
-      {
-        target: '.tutorial-budget-header',
-        content: 'In alto: il titolo del progetto (cliccalo per modificarlo), il totale generale e, se hai indicato il budget disponibile, il margine o lo sforamento.',
-        placement: 'bottom',
-      },
-      {
-        target: '.tutorial-budget-add-category',
-        content: 'Il top sheet divide il budget in sopra la linea, produzione, post-produzione e altri costi. Clicca una categoria per vederne i conti, poi un conto per scriverne le voci come in un foglio di calcolo: Invio passa alla riga sotto.',
-        placement: 'top',
-      },
-      {
-        target: 'body',
-        content: 'Nelle celle puoi scrivere formule e usare le variabili globali, ad esempio GIORNI*350 o 3x150. Le variabili, gli oneri sociali e le maggiorazioni si impostano in «Globali e oneri».',
-        placement: 'center',
-      },
-      {
-        target: '.tutorial-budget-sidebar',
-        content: 'Dal menu: Preventivo MiC (voci DGCA e massimali del tax credit), Consuntivo, Report e stampa completa, Archivio delle versioni. In fondo puoi accedere con l\'account SmartSet per salvare online.',
-        placement: 'right',
-      }
-    ],
     cashflow: [
       {
         target: 'body',
@@ -86,21 +63,41 @@ export const TutorialProvider: React.FC<{ children: ReactNode }> = ({ children }
     ]
   };
 
-  const startTutorial = (tutorialId: string) => {
-    if (tutorials[tutorialId]) {
-      setSteps(tutorials[tutorialId]);
-      setRun(true);
+  const startTutorial = useCallback((tutorialId: string) => {
+    const id = tutorialId === 'budget' ? 'topsheet' : tutorialId;
+    let next: Step[] = tutorials[id] || [];
+    if (id in TOURS) {
+      // passi della schermata: si tengono solo quelli con un elemento visibile adesso
+      next = TOURS[id as TourId].flatMap(st => {
+        const target = resolveTourTarget(st.target);
+        return target ? [{ target, title: st.title, content: st.content, placement: target === 'body' ? 'center' : st.placement || 'auto', disableBeacon: true } as Step] : [];
+      });
+      markTourSeen(id);
     }
-  };
+    if (!next.length) return;
+    setSteps(next);
+    setRunKey(k => k + 1);
+    runningRef.current = true;
+    setRun(true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const autoTutorial = useCallback((tutorialId: string) => {
+    if (runningRef.current || seenTours().includes(tutorialId)) return;
+    // attende che la schermata sia disegnata
+    window.setTimeout(() => { if (!runningRef.current) startTutorial(tutorialId); }, 600);
+  }, [startTutorial]);
 
   const stopTutorial = () => {
+    runningRef.current = false;
     setRun(false);
   };
 
   const handleJoyrideCallback = (data: CallBackProps) => {
     const { status, action } = data;
     const finishedStatuses: string[] = [STATUS.FINISHED, STATUS.SKIPPED];
-    if (finishedStatuses.includes(status)) {
+    if (finishedStatuses.includes(status) || action === 'close') {
+      runningRef.current = false;
       setRun(false);
       // Se finisce il tutorial dell'hub, imposta il flag per continuare
       if (steps === tutorials.hub && action !== 'skip') {
@@ -110,9 +107,11 @@ export const TutorialProvider: React.FC<{ children: ReactNode }> = ({ children }
   };
 
   return (
-    <TutorialContext.Provider value={{ startTutorial, stopTutorial }}>
+    <TutorialContext.Provider value={{ startTutorial, autoTutorial, stopTutorial }}>
       {children}
       <Joyride
+        key={runKey}
+        scrollOffset={80}
         steps={steps}
         run={run}
         continuous
@@ -169,6 +168,7 @@ export const TutorialProvider: React.FC<{ children: ReactNode }> = ({ children }
           close: 'Chiudi',
           last: 'Fine',
           next: 'Avanti',
+          nextLabelWithProgress: 'Avanti · {step}/{steps}',
           skip: 'Salta'
         }}
       />

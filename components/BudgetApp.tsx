@@ -91,7 +91,7 @@ const entryHash = (e: ArchiveEntry) =>
 
 const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, authReturn?: AuthReturn }> = ({ onBack, sharedBudgetId, authReturn = null }) => {
   const { t } = useSettings();
-  const { startTutorial } = useTutorial();
+  const { startTutorial, autoTutorial } = useTutorial();
   const [initial] = useState(loadCurrent);
 
   const [archive, setArchive] = useState<ArchiveEntry[]>(() => {
@@ -493,6 +493,14 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
     alert('Modello salvato: verrà usato per ogni nuovo budget.');
   };
 
+  // guida della schermata aperta: parte da sola la prima volta, poi dal pulsante «Guida»
+  const tourId = view === 'topsheet' ? (nav.type === 'root' ? 'topsheet' : nav.type)
+    : view === 'archive' && compareWith ? 'compare' : view;
+  useEffect(() => {
+    if (localStorage.getItem('tutorialFlow') === 'active') return;
+    autoTutorial(tourId);
+  }, [tourId, autoTutorial]);
+
   const goTo = (v: BudgetView) => { setView(v); setCompareWith(null); if (v === 'topsheet') setNav({ type: 'root' }); };
 
   if (isLoadingShared) {
@@ -530,7 +538,10 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-[11px] font-medium text-slate-400">
               <span>Plan Budget Pro</span>
-              <button onClick={() => startTutorial('budget')} className="hover:text-indigo-600" title="Tutorial" aria-label="Avvia tutorial">?</button>
+              <button onClick={() => startTutorial(tourId)} className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:text-indigo-600 hover:border-indigo-200" title="Guida di questa schermata" aria-label="Guida di questa schermata">
+                <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.2 9a4 4 0 117.6 1.7c-.9 1.2-2.8 1.7-2.8 3.3M12 18h.01" /></svg>
+                Guida
+              </button>
             </div>
             <input
               value={projectTitle}
