@@ -9,6 +9,7 @@ import MicView from './MicView';
 import Modal from './Modal';
 import AccountModal, { CloudState } from './AccountModal';
 import * as cloudApi from '../utils/cloud';
+import { decideSync, hashText, type SyncMeta } from '../utils/cloudSync';
 import { recalculateBudget, summarize, formatEUR } from '../utils/calculations';
 import { createEmptyLine, getChartOfAccountsTemplate, migrateCategories, newId } from '../utils/template';
 import { useSettings } from '../contexts/SettingsContext';
@@ -17,6 +18,7 @@ import { useTutorial } from '../contexts/TutorialContext';
 const ARCHIVE_KEY = 'nicobudget_archive_v1';
 const CURRENT_PROJECT_KEY = 'nicobudget_current_v1';
 const CUSTOM_TEMPLATE_KEY = 'nicobudget_custom_template_v1';
+const SYNC_META_KEY = 'nicobudget_sync_v1';
 
 const DEFAULT_GLOBALS: GlobalVar[] = [
   { id: 'g1', name: 'SETTIMANE', value: 6, description: 'Settimane di riprese' },
@@ -67,8 +69,11 @@ const entryToRow = (e: ArchiveEntry, kind: 'budget' | 'version') => ({
 const rowToEntry = (r: cloudApi.CloudRow): ArchiveEntry => {
   const d = (r.data || {}) as Partial<ArchiveEntry>;
   return { categories: [], fringes: [], ...d, id: r.project_id, kind: r.kind, title: r.name, total: Number(r.total) || 0,
-    date: d.date || new Date(r.updated_at).toLocaleString('it-IT') };
+    date: d.date || new Date(r.updated_at).toLocaleString('it-IT'), updatedAt: r.updated_at };
 };
+/** Impronta del contenuto: cambia solo se cambiano dati o titolo, non la data. */
+const entryHash = (e: ArchiveEntry) =>
+  hashText(JSON.stringify([e.title, e.categories, e.fringes, e.globals || [], e.markups || [], e.availableBudget || null]));
 
 const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, authReturn?: AuthReturn }> = ({ onBack, sharedBudgetId, authReturn = null }) => {
   const { t } = useSettings();
@@ -96,6 +101,12 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   const [isLoadingShared, setIsLoadingShared] = useState(!!sharedBudgetId);
   const [cloud, setCloud] = useState<CloudState>({ email: null, status: 'guest' });
   const [isAccountOpen, setIsAccountOpen] = useState(authReturn !== null);
+  const [conflict, setConflict] = useState<cloudApi.CloudRow | null>(null);
+  // ultimo stato sincronizzato per budget su questo dispositivo (sopravvive ai ricaricamenti)
+  const syncMeta = useRef<Record<string, SyncMeta>>((() => {
+    try { return JSON.parse(localStorage.getItem(SYNC_META_KEY) || '{}'); } catch { return {}; }
+  })());
+  const setMeta = (id: string, m: SyncMeta) => { syncMeta.current[id] = m; localStorage.setItem(SYNC_META_KEY, JSON.stringify(syncMeta.current)); };
 
   // Totali sempre derivati: cambiare un onere, un globale o eliminare un conto aggiorna tutto.
   const computed = useMemo(() => recalculateBudget(categories, globals, fringes), [categories, globals, fringes]);
@@ -109,7 +120,7 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   const latest = useRef({ currentEntry, archive });
   useEffect(() => { latest.current = { currentEntry, archive }; }, [currentEntry, archive]);
 
-  const cloudCall = useCallback(async (fn: () => Promise<void>) => {
+  const cloudCall = useCallback(async (fn: () => Promise<unknown>) => {
     setCloud(c => ({ ...c, status: 'syncing', error: undefined }));
     try { await fn(); setCloud(c => ({ ...c, status: 'synced' })); }
     catch (e) { setCloud(c => ({ ...c, status: 'error', error: (e as Error).message })); }
@@ -171,6 +182,42 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   // --- Account SmartSet: salvataggio online ---
   const persistArchive = (next: ArchiveEntry[]) => { setArchive(next); localStorage.setItem(ARCHIVE_KEY, JSON.stringify(next)); };
 
+  /** Mostra la versione online del budget aperto, senza cambiare schermata. */
+  const applyRemote = (row: cloudApi.CloudRow) => {
+    const e = rowToEntry(row);
+    setProjectTitle(e.title); setCategories(migrateCategories(e.categories)); setFringes(e.fringes);
+    setGlobals(e.globals || DEFAULT_GLOBALS); setMarkups(e.markups || []); setAvailableBudget(e.availableBudget || null);
+    setMeta(row.project_id, { at: row.updated_at, hash: entryHash(e) });
+  };
+
+  /** Salva online il budget aperto solo se è cambiato qui, e mai sopra modifiche fatte altrove. */
+  const saveCurrent = async (cur: ArchiveEntry): Promise<boolean> => {
+    const hash = entryHash(cur);
+    const meta = syncMeta.current[cur.id];
+    if (meta && meta.hash === hash) return true;
+    const res = await cloudApi.pushGuarded(entryToRow(cur, 'budget'), meta?.at ?? null);
+    if (res.ok) setMeta(cur.id, { at: res.at, hash });
+    else setConflict(res.remote);
+    return res.ok;
+  };
+
+  /** Allinea il budget aperto con la sua riga online (all'accesso e quando si torna sulla pagina). */
+  const reconcileCurrent = async (rows: cloudApi.CloudRow[]) => {
+    const cur = latest.current.currentEntry;
+    const row = rows.find(r => r.project_id === cur.id);
+    const hash = entryHash(cur);
+    const remote = row && { at: row.updated_at, hash: entryHash(rowToEntry(row)) };
+    switch (decideSync(hash, syncMeta.current[cur.id], remote)) {
+      case 'apply': applyRemote(row!); break;
+      case 'adopt': setMeta(cur.id, remote!); break;
+      case 'conflict': setConflict(row!); break;
+      case 'push': await saveCurrent(cur); break;
+    }
+  };
+
+  const mergeArchive = (rows: cloudApi.CloudRow[], keepLocal: ArchiveEntry[], currentId: string) =>
+    persistArchive([...rows.map(rowToEntry), ...keepLocal].filter(a => a.id !== currentId));
+
   const syncAfterLogin = useCallback(async (email: string) => {
     setCloud({ email, status: 'syncing' });
     await cloudCall(async () => {
@@ -181,15 +228,35 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
       const localOnly = local.filter(a => !online.has(a.id));
       for (const a of localOnly) await cloudApi.pushRow(entryToRow(a, a.kind || 'version'));
       const onlineBudgets = rows.filter(r => r.kind === 'budget' && r.project_id !== cur.id);
-      let openFromCloud: ArchiveEntry | null = null;
-      if (cur.total === 0 && onlineBudgets.length) openFromCloud = rowToEntry(onlineBudgets[0]);   // budget vuoto: apri l'ultimo online
-      else await cloudApi.pushRow(entryToRow(cur, 'budget'));
-      const merged = [...rows.map(rowToEntry), ...localOnly].filter(a => a.id !== cur.id && a.id !== openFromCloud?.id);
-      persistArchive(merged);
-      if (openFromCloud) openEntry(openFromCloud);
+      if (cur.total === 0 && !online.has(cur.id) && onlineBudgets.length) {
+        // budget vuoto su questo dispositivo: apri l'ultimo online
+        const e = rowToEntry(onlineBudgets[0]);
+        mergeArchive(rows, localOnly, e.id);
+        openEntry(e);
+        return;
+      }
+      mergeArchive(rows, localOnly, cur.id);
+      await reconcileCurrent(rows);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cloudCall]);
+
+  // tornando sulla pagina (altra scheda, telefono sbloccato) prende le modifiche fatte altrove
+  useEffect(() => {
+    if (!cloud.email || conflict) return;
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      cloudCall(async () => {
+        const rows = await cloudApi.pullAll();
+        const online = new Set(rows.map(r => r.project_id));
+        mergeArchive(rows, latest.current.archive.filter(a => !online.has(a.id)), latest.current.currentEntry.id);
+        await reconcileCurrent(rows);
+      });
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloud.email, conflict, cloudCall]);
 
   // sessione già attiva e ritorno dai link email
   useEffect(() => {
@@ -206,11 +273,30 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
 
   // salvataggio online automatico del budget aperto
   useEffect(() => {
-    if (!cloud.email || isLoadingShared) return;
-    const timer = setTimeout(() => cloudCall(() => cloudApi.pushRow(entryToRow(currentEntry, 'budget'))), 1500);
+    if (!cloud.email || isLoadingShared || conflict) return;
+    const timer = setTimeout(() => cloudCall(() => saveCurrent(currentEntry)), 1500);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentEntry, cloud.email]);
+  }, [currentEntry, cloud.email, conflict]);
+
+  const resolveConflict = async (keep: 'mine' | 'online') => {
+    if (!conflict) return;
+    const cur = currentEntry;
+    await cloudCall(async () => {
+      if (keep === 'online') {
+        // le modifiche di questo dispositivo non si perdono: diventano una versione in archivio
+        const copy: ArchiveEntry = { ...cur, id: 'sav-' + Date.now(), kind: 'version',
+          title: `${cur.title} (modifiche da questo dispositivo, ${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })})` };
+        await cloudApi.pushRow(entryToRow(copy, 'version'));
+        persistArchive([copy, ...archive]);
+        applyRemote(conflict);
+      } else {
+        const at = await cloudApi.pushRow(entryToRow(cur, 'budget'));
+        setMeta(cur.id, { at, hash: entryHash(cur) });
+      }
+    });
+    setConflict(null);
+  };
 
   /** Con l'account, il budget che si lascia resta nell'elenco dei budget online. */
   const stashCurrent = (list: ArchiveEntry[]) =>
@@ -219,7 +305,8 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   const handleSignOut = async () => {
     if (!confirm('Uscire? I budget restano salvati nel tuo account e vengono tolti da questo dispositivo.')) return;
     try {
-      await cloudApi.pushRow(entryToRow(currentEntry, 'budget'));
+      if (conflict) throw new Error('prima scegli quale versione tenere del budget aperto');
+      if (!(await saveCurrent(currentEntry))) throw new Error('il budget è stato modificato su un altro dispositivo');
       await cloudApi.signOut();
     } catch (e) { alert('Non riesco a salvare le ultime modifiche online, quindi non ti ho disconnesso: ' + (e as Error).message); return; }
     localStorage.removeItem(ARCHIVE_KEY);
@@ -303,7 +390,11 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   };
 
   /** Un budget online si riapre e continua; una versione è congelata, quindi si apre come copia nuova. */
-  const openEntry = (e: ArchiveEntry) => applySnapshot({
+  const openEntry = (e: ArchiveEntry) => {
+    if (e.kind === 'budget' && e.updatedAt) setMeta(e.id, { at: e.updatedAt, hash: entryHash(e) });
+    applyOpen(e);
+  };
+  const applyOpen = (e: ArchiveEntry) => applySnapshot({
     projectId: e.kind === 'budget' ? e.id : newId('prj'),
     projectTitle: e.kind === 'budget' ? e.title : `${e.title} (da versione)`,
     fringes: e.fringes, categories: migrateCategories(e.categories),
@@ -494,6 +585,26 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
             <button onClick={() => setIsResetModalOpen(false)} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100">Annulla</button>
             <button onClick={handleArchiveBudget} className="px-4 py-2 rounded-lg text-sm font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100">Salva copia</button>
             <button onClick={performReset} className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-slate-900 hover:bg-slate-700">Crea nuovo</button>
+          </div>
+        </Modal>
+      )}
+
+      {conflict && (
+        <Modal onClose={() => {}}>
+          <h3 className="text-lg font-bold">Budget modificato su un altro dispositivo</h3>
+          <p className="mt-2 text-sm text-slate-600">
+            «{conflict.name}» è stato salvato online alle {new Date(conflict.updated_at).toLocaleString('it-IT', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })} da un altro dispositivo,
+            mentre qui avevi modifiche non ancora salvate. Il salvataggio automatico è in pausa finché non scegli.
+          </p>
+          <div className="mt-5 space-y-2">
+            <button onClick={() => resolveConflict('online')} className="w-full text-left rounded-xl border border-slate-200 p-3 hover:bg-slate-50">
+              <span className="block text-sm font-semibold">Usa la versione online</span>
+              <span className="block text-xs text-slate-500">Le modifiche di questo dispositivo restano come versione in archivio.</span>
+            </button>
+            <button onClick={() => resolveConflict('mine')} className="w-full text-left rounded-xl border border-slate-200 p-3 hover:bg-slate-50">
+              <span className="block text-sm font-semibold">Tieni la versione di questo dispositivo</span>
+              <span className="block text-xs text-slate-500">Sostituisce quella online. Le modifiche fatte altrove vanno perse.</span>
+            </button>
           </div>
         </Modal>
       )}

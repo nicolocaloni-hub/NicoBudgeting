@@ -65,6 +65,8 @@ export interface ArchiveEntry {
   id: string;
   /** budget = progetto vivo salvato online; version = copia congelata. Assente = version (dati vecchi) */
   kind?: 'budget' | 'version';
+  /** updated_at della riga online, se viene dall'account */
+  updatedAt?: string;
   title: string;
   date: string;
   total: number;

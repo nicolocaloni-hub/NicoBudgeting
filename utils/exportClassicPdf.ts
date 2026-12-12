@@ -18,7 +18,7 @@ interface Options {
 
 const UNITS: Record<string, string> = { D: 'Giorni', W: 'Sett.', H: 'Ore', FLAT: 'Forfait' };
 // useGrouping 'always': it-IT di default non separa le migliaia sotto 10.000
-const eur = (n: number) => n.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' } as Intl.NumberFormatOptions);
+const eur = (n: number) => n.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' as unknown as boolean });
 const qty = (n: number) => n.toLocaleString('it-IT', { maximumFractionDigits: 2 });
 type Cell = string | { content: string; colSpan?: number; styles?: object };
 const R = (content: string) => ({ content, styles: { halign: 'right' as const } });
