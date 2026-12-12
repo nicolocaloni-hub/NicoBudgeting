@@ -7,6 +7,7 @@ import SavedBudgetsList from './SavedBudgetsList';
 import SettingsPanel from './SettingsPanel';
 import MicView from './MicView';
 import ActualsView from './ActualsView';
+import CompareView from './CompareView';
 import Modal from './Modal';
 import AccountModal, { CloudState } from './AccountModal';
 import * as cloudApi from '../utils/cloud';
@@ -106,6 +107,7 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   const [cloud, setCloud] = useState<CloudState>({ email: null, status: 'guest' });
   const [isAccountOpen, setIsAccountOpen] = useState(authReturn !== null);
   const [conflict, setConflict] = useState<cloudApi.CloudRow | null>(null);
+  const [compareWith, setCompareWith] = useState<ArchiveEntry | null>(null);
   // ultimo stato sincronizzato per budget su questo dispositivo (sopravvive ai ricaricamenti)
   const syncMeta = useRef<Record<string, SyncMeta>>((() => {
     try { return JSON.parse(localStorage.getItem(SYNC_META_KEY) || '{}'); } catch { return {}; }
@@ -453,7 +455,7 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
     alert('Modello salvato: verrà usato per ogni nuovo budget.');
   };
 
-  const goTo = (v: BudgetView) => { setView(v); if (v === 'topsheet') setNav({ type: 'root' }); };
+  const goTo = (v: BudgetView) => { setView(v); setCompareWith(null); if (v === 'topsheet') setNav({ type: 'root' }); };
 
   if (isLoadingShared) {
     return (
@@ -573,7 +575,11 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
             />
           )}
 
-          {view === 'archive' && (
+          {view === 'archive' && compareWith && (
+            <CompareView version={compareWith} currentTitle={projectTitle} current={computed} currentTotal={summary.grandTotal} onClose={() => setCompareWith(null)} />
+          )}
+
+          {view === 'archive' && !compareWith && (
             <SavedBudgetsList
               archive={archive}
               onLoad={handleLoadBudget}
@@ -581,6 +587,7 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
               onDelete={handleDelete}
               signedIn={!!cloud.email}
               onOpenAccount={() => setIsAccountOpen(true)}
+              onCompare={setCompareWith}
               onBack={() => goTo('topsheet')}
             />
           )}

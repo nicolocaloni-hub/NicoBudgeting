@@ -9,10 +9,11 @@ interface SavedBudgetsListProps {
   onRename: (id: string, newTitle: string) => void;
   onDelete: (id: string) => void;
   onOpenAccount: () => void;
+  onCompare: (entry: ArchiveEntry) => void;
   onBack: () => void;
 }
 
-const SavedBudgetsList: React.FC<SavedBudgetsListProps> = ({ archive, signedIn, onLoad, onRename, onDelete, onOpenAccount }) => {
+const SavedBudgetsList: React.FC<SavedBudgetsListProps> = ({ archive, signedIn, onLoad, onRename, onDelete, onOpenAccount, onCompare }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [tempTitle, setTempTitle] = useState('');
   const budgets = archive.filter(a => a.kind === 'budget');
@@ -37,6 +38,7 @@ const SavedBudgetsList: React.FC<SavedBudgetsListProps> = ({ archive, signedIn, 
       </div>
       <span className="font-mono tabular-nums text-sm text-slate-700 shrink-0">{formatEUR(entry.total, 0)}</span>
       <div className="flex items-center gap-1 shrink-0">
+        <button onClick={() => onCompare(entry)} className="px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 border border-slate-200 hover:bg-slate-50" title="Confronta col budget attuale">Confronta</button>
         <button onClick={() => onLoad(entry)} className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-slate-900 hover:bg-slate-700">Apri</button>
         <button onClick={() => { setEditingId(entry.id); setTempTitle(entry.title); }} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100" aria-label={`Rinomina ${entry.title}`} title="Rinomina">
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15.232 5.232l3.536 3.536M4 20h4L18.5 9.5a2.5 2.5 0 00-3.536-3.536L4.5 16.5 4 20z" /></svg>

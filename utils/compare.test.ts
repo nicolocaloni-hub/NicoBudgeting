@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { compareBudgets } from './compare.ts';
+const acc = (code: string, total: number) => ({ id: code, code, name: 'n' + code, total, lines: [] });
+const cat = (code: string, accounts: ReturnType<typeof acc>[]) => ({ id: code, code, name: 'c' + code, total: accounts.reduce((t, a) => t + a.total, 0), accounts });
+const v1 = [cat('1300', [acc('1301', 100), acc('1302', 50)]), cat('2100', [acc('2101', 10)])];
+const now = [cat('1300', [acc('1301', 120), acc('1303', 30)]), cat('3400', [acc('3401', 5)])];
+const d = compareBudgets(v1, now);
+assert.deepEqual(d.map(c => [c.code, c.status, c.diff]), [['1300', 'changed', 0], ['2100', 'removed', -10], ['3400', 'added', 5]]);
+assert.deepEqual(d[0].accounts.map(a => [a.code, a.status, a.diff]), [['1301', 'changed', 20], ['1302', 'removed', -50], ['1303', 'added', 30]]);
+console.log('compare ok');
