@@ -1,17 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { Category, Account, Markup } from '../types';
+import { Category, Account, Markup, TaxCreditChoice } from '../types';
 import { BudgetSummary, formatEUR } from '../utils/calculations';
 import { MIC_SECTIONS, MIC_VOCI, ABOVE_THE_LINE, computeMic, defaultCategoryMic, defaultMarkupMic, micName } from '../utils/mic';
 import { actualCategories } from '../utils/actuals';
 import { TAX_CREDIT_PRESETS, estimateTaxCredit } from '../utils/taxCredit';
 
-const TC_KEY = 'nicobudget_taxcredit_v1';
-// shortcut: tipologia e aliquota restano per browser, non per budget; spostarle nel budget se servono più tipologie insieme
-const loadTc = (): { preset: string; custom: number | null } => {
-  try { return { preset: 'film-indip', custom: null, ...JSON.parse(localStorage.getItem(TC_KEY) || '{}') }; } catch { return { preset: 'film-indip', custom: null }; }
-};
 
 interface Props {
   projectTitle: string;
@@ -21,6 +16,8 @@ interface Props {
   onUpdateCategory: (catId: string, patch: Partial<Category>) => void;
   onUpdateAccount: (catId: string, accId: string, patch: Partial<Account>) => void;
   onMarkups: (m: Markup[]) => void;
+  taxCredit: TaxCreditChoice | null;
+  onTaxCredit: (v: TaxCreditChoice) => void;
 }
 
 const pct = (a: number, b: number) => (b > 0 ? (a / b) * 100 : 0);
@@ -39,7 +36,7 @@ const VoceSelect: React.FC<{ value: string; onChange: (v: string) => void; inher
   </select>
 );
 
-const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, onUpdateCategory, onUpdateAccount, onMarkups }) => {
+const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, onUpdateCategory, onUpdateAccount, onMarkups, taxCredit, onTaxCredit }) => {
   const [mode, setMode] = useState<'preventivo' | 'consuntivo'>('preventivo');
   // a consuntivo: lo speso al posto del budget, maggiorazioni ricalcolate sullo speso, imprevisti esclusi
   const source = useMemo(() => mode === 'preventivo' ? categories : actualCategories(categories), [mode, categories]);
@@ -49,8 +46,9 @@ const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, 
     return markups.filter(m => defaultMarkupMic(m) !== '7.4').map(m => ({ ...m, amount: Math.round(net * m.rate * 100) / 100 }));
   }, [mode, summary.markups, markups, source]);
   const mic = useMemo(() => computeMic(source, markupAmounts), [source, markupAmounts]);
-  const [tc, setTcState] = useState(loadTc);
-  const setTc = (v: typeof tc) => { setTcState(v); try { localStorage.setItem(TC_KEY, JSON.stringify(v)); } catch { /* storage non disponibile */ } };
+  // scelta salvata nel budget: viaggia con la sincronizzazione e le versioni
+  const tc = taxCredit || { preset: 'film-indip', custom: null };
+  const setTc = onTaxCredit;
   const tcPreset = TAX_CREDIT_PRESETS.find(x => x.id === tc.preset) || TAX_CREDIT_PRESETS[0];
   const credit = estimateTaxCredit(mic.eligible, tcPreset, tc.custom === null ? undefined : tc.custom / 100);
   const [showAll, setShowAll] = useState(false);
@@ -133,7 +131,7 @@ const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, 
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[220px]">
             <h2 id="tc-title" className="text-sm font-semibold">Tax credit stimato</h2>
-            <p className="text-xs text-slate-500">{tc.custom === null ? tcPreset.note : 'Aliquota personalizzata sul costo eleggibile.'}</p>
+            <p className="text-xs text-slate-500">{tc.custom === null ? tcPreset.note : 'Aliquota personalizzata sul costo eleggibile.'}{tcPreset.maxCredit ? ` Massimo per opera: ${formatEUR(tcPreset.maxCredit, 0)}.` : ''}</p>
           </div>
           <label className="text-xs text-slate-500">Tipologia
             <select value={tc.custom === null ? tc.preset : 'custom'} onChange={e => setTc(e.target.value === 'custom' ? { ...tc, custom: Math.round(credit.effectiveRate * 100) || 40 } : { preset: e.target.value, custom: null })}
@@ -151,12 +149,13 @@ const MicView: React.FC<Props> = ({ projectTitle, categories, summary, markups, 
         </div>
         <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3">
           <div><div className="text-[11px] text-slate-500">Credito</div><div className="font-mono tabular-nums text-lg font-semibold text-emerald-700">{formatEUR(credit.credit, 0)}</div><div className="text-[11px] text-slate-400">{(credit.effectiveRate * 100).toFixed(1)}% dell'eleggibile</div></div>
-          <div><div className="text-[11px] text-slate-500">70% all'approvazione</div><div className="font-mono tabular-nums text-lg">{formatEUR(credit.firstTranche, 0)}</div></div>
-          <div><div className="text-[11px] text-slate-500">30% a opera conclusa</div><div className="font-mono tabular-nums text-lg">{formatEUR(credit.balance, 0)}</div></div>
+          <div><div className="text-[11px] text-slate-500">{Math.round(credit.firstShare * 100)}% all'approvazione</div><div className="font-mono tabular-nums text-lg">{formatEUR(credit.firstTranche, 0)}</div></div>
+          <div><div className="text-[11px] text-slate-500">{100 - Math.round(credit.firstShare * 100)}% a opera conclusa</div><div className="font-mono tabular-nums text-lg">{formatEUR(credit.balance, 0)}</div></div>
           <div><div className="text-[11px] text-slate-500">Costo netto del credito</div><div className="font-mono tabular-nums text-lg">{formatEUR(mic.cp - credit.credit, 0)}</div></div>
         </div>
-        {credit.belowMinimum && <p className="mt-2 text-xs text-red-600">Costo eleggibile sotto il minimo di 250.000 €: niente credito.</p>}
-        <p className="mt-3 text-[11px] text-slate-400">Stima su D.I. 225/2024 come modificato dal D.I. 141/2025 e D.M. tax credit internazionale 2024. Non sostituisce l'istruttoria DGCA né il parere del commercialista.</p>
+        {credit.belowMinimum && <p className="mt-2 text-xs text-red-600">Costo eleggibile sotto il minimo di {formatEUR(tcPreset.minEligible || 0, 0)}: niente credito.</p>}
+        {credit.capped && <p className="mt-2 text-xs text-amber-700">Credito ridotto al massimo per opera.</p>}
+        <p className="mt-3 text-[11px] text-slate-400">Stima su D.I. 225/2024 (il D.I. 141/2025 non ha cambiato aliquote né massimali) e D.M. tax credit internazionale 2024. Non sostituisce l'istruttoria DGCA né il parere del commercialista.</p>
       </section>
 
       <section className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { GlobalVar, Fringe, Category, BudgetLine, ArchiveEntry, Markup, ScheduleLink, SharedInfo } from '../types';
+import { GlobalVar, Fringe, Category, BudgetLine, ArchiveEntry, Markup, ScheduleLink, SharedInfo, TaxCreditChoice } from '../types';
 import Sidebar, { BudgetView } from './Sidebar';
 import BudgetTable, { NavState } from './BudgetTable';
 import BudgetReport from './BudgetReport';
@@ -41,7 +41,7 @@ const DEFAULT_MARKUPS: Markup[] = [
 
 type Snapshot = {
   projectId: string; projectTitle: string; fringes: Fringe[]; categories: Category[];
-  availableBudget: string | null; globals: GlobalVar[]; markups: Markup[]; schedule?: ScheduleLink | null;
+  availableBudget: string | null; globals: GlobalVar[]; markups: Markup[]; schedule?: ScheduleLink | null; taxCredit?: TaxCreditChoice | null;
   /** budget di un altro utente aperto da "Condivisi con me" */
   share?: SharedInfo | null;
 };
@@ -60,6 +60,7 @@ const loadCurrent = (): Snapshot | null => {
       globals: data.globals || [{ id: 'g0', name: 'SETTIMANE_RIPRESE', value: 8, description: 'Settimane totali' }, ...DEFAULT_GLOBALS],
       markups: data.markups || [],
       schedule: data.schedule || null,
+      taxCredit: data.taxCredit || null,
       share: data.share || null,
     };
   } catch {
@@ -74,7 +75,7 @@ type AuthReturn = 'recovery' | 'confirmed' | null;
 
 const entryToRow = (e: ArchiveEntry, kind: 'budget' | 'version') => ({
   project_id: e.id, kind, name: e.title, total: e.total,
-  data: { date: e.date, categories: e.categories, fringes: e.fringes, globals: e.globals, markups: e.markups, availableBudget: e.availableBudget, schedule: e.schedule || null },
+  data: { date: e.date, categories: e.categories, fringes: e.fringes, globals: e.globals, markups: e.markups, availableBudget: e.availableBudget, schedule: e.schedule || null, taxCredit: e.taxCredit || null },
 });
 /** Le versioni sono sempre mie, anche se copiate da un budget condiviso. */
 const mine = (e: ArchiveEntry): ArchiveEntry => ({ ...e, ownerId: undefined, role: undefined, ownerEmail: undefined });
@@ -86,7 +87,7 @@ const rowToEntry = (r: cloudApi.CloudRow): ArchiveEntry => {
 };
 /** Impronta del contenuto: cambia solo se cambiano dati o titolo, non la data. */
 const entryHash = (e: ArchiveEntry) =>
-  hashText(JSON.stringify([e.title, e.categories, e.fringes, e.globals || [], e.markups || [], e.availableBudget || null, e.schedule || null]));
+  hashText(JSON.stringify([e.title, e.categories, e.fringes, e.globals || [], e.markups || [], e.availableBudget || null, e.schedule || null, e.taxCredit || null]));
 
 const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, authReturn?: AuthReturn }> = ({ onBack, sharedBudgetId, authReturn = null }) => {
   const { t } = useSettings();
@@ -104,6 +105,7 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   const [categories, setCategoriesRaw] = useState<Category[]>(() => initial?.categories || getChartOfAccountsTemplate());
   const [availableBudget, setAvailableBudgetRaw] = useState<string | null>(() => initial?.availableBudget || null);
   const [schedule, setScheduleRaw] = useState<ScheduleLink | null>(() => initial?.schedule || null);
+  const [taxCredit, setTaxCreditRaw] = useState<TaxCreditChoice | null>(() => initial?.taxCredit || null);
 
   const [view, setView] = useState<BudgetView>('topsheet');
   const [nav, setNav] = useState<NavState>({ type: 'root' });
@@ -120,9 +122,9 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   const readOnly = share?.role === 'view';
   const readOnlyRef = useRef(readOnly);
   useEffect(() => { readOnlyRef.current = readOnly; }, [readOnly]);
-  const [setProjectTitle, setFringes, setGlobals, setMarkups, setCategories, setAvailableBudget, setSchedule] = useMemo(() => {
+  const [setProjectTitle, setFringes, setGlobals, setMarkups, setCategories, setAvailableBudget, setSchedule, setTaxCredit] = useMemo(() => {
     const guard = <T,>(fn: (v: T) => void) => (v: T) => { if (!readOnlyRef.current) fn(v); };
-    return [guard(setProjectTitleRaw), guard(setFringesRaw), guard(setGlobalsRaw), guard(setMarkupsRaw), guard(setCategoriesRaw), guard(setAvailableBudgetRaw), guard(setScheduleRaw)] as const;
+    return [guard(setProjectTitleRaw), guard(setFringesRaw), guard(setGlobalsRaw), guard(setMarkupsRaw), guard(setCategoriesRaw), guard(setAvailableBudgetRaw), guard(setScheduleRaw), guard(setTaxCreditRaw)] as const;
   }, []);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [conflict, setConflict] = useState<cloudApi.CloudRow | null>(null);
@@ -140,9 +142,9 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
 
   const currentEntry = useMemo((): ArchiveEntry => ({
     id: projectId, kind: 'budget', title: projectTitle, date: new Date().toLocaleString('it-IT'), total: summary.grandTotal,
-    categories: computed, fringes, availableBudget, globals, markups, schedule,
+    categories: computed, fringes, availableBudget, globals, markups, schedule, taxCredit,
     ownerId: share?.ownerId, role: share?.role, ownerEmail: share?.ownerEmail,
-  }), [projectId, projectTitle, summary.grandTotal, computed, fringes, availableBudget, globals, markups, schedule, share]);
+  }), [projectId, projectTitle, summary.grandTotal, computed, fringes, availableBudget, globals, markups, schedule, taxCredit, share]);
   // l'ultima versione dello stato per le funzioni asincrone di sincronizzazione
   const latest = useRef({ currentEntry, archive });
   useEffect(() => { latest.current = { currentEntry, archive }; }, [currentEntry, archive]);
@@ -200,11 +202,11 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   useEffect(() => {
     if (isLoadingShared) return;
     const timer = setTimeout(() => {
-      const data: Snapshot = { projectId, projectTitle, fringes, categories: computed, availableBudget, globals, markups, schedule, share };
+      const data: Snapshot = { projectId, projectTitle, fringes, categories: computed, availableBudget, globals, markups, schedule, taxCredit, share };
       localStorage.setItem(CURRENT_PROJECT_KEY, JSON.stringify(data));
     }, 600);
     return () => clearTimeout(timer);
-  }, [projectId, projectTitle, fringes, computed, availableBudget, globals, markups, schedule, share, isLoadingShared]);
+  }, [projectId, projectTitle, fringes, computed, availableBudget, globals, markups, schedule, taxCredit, share, isLoadingShared]);
 
   // --- Account SmartSet: salvataggio online ---
   const persistArchive = (next: ArchiveEntry[]) => { setArchive(next); localStorage.setItem(ARCHIVE_KEY, JSON.stringify(next)); };
@@ -213,7 +215,7 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   const applyRemote = (row: cloudApi.CloudRow) => {
     const e = rowToEntry(row);
     setProjectTitleRaw(e.title); setCategoriesRaw(migrateCategories(e.categories)); setFringesRaw(e.fringes);
-    setGlobalsRaw(e.globals || DEFAULT_GLOBALS); setMarkupsRaw(e.markups || []); setAvailableBudgetRaw(e.availableBudget || null); setScheduleRaw(e.schedule || null);
+    setGlobalsRaw(e.globals || DEFAULT_GLOBALS); setMarkupsRaw(e.markups || []); setAvailableBudgetRaw(e.availableBudget || null); setScheduleRaw(e.schedule || null); setTaxCreditRaw(e.taxCredit || null);
     setMeta(row.project_id, { at: row.updated_at, hash: entryHash(e) });
   };
 
@@ -424,7 +426,7 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   const applySnapshot = (s: Snapshot) => {
     localStorage.setItem(CURRENT_PROJECT_KEY, JSON.stringify(s));
     setProjectId(s.projectId); setProjectTitleRaw(s.projectTitle); setCategoriesRaw(s.categories);
-    setFringesRaw(s.fringes); setGlobalsRaw(s.globals); setMarkupsRaw(s.markups); setAvailableBudgetRaw(s.availableBudget); setScheduleRaw(s.schedule || null);
+    setFringesRaw(s.fringes); setGlobalsRaw(s.globals); setMarkupsRaw(s.markups); setAvailableBudgetRaw(s.availableBudget); setScheduleRaw(s.schedule || null); setTaxCreditRaw(s.taxCredit || null);
     setShare(s.share || null);
     setNav({ type: 'root' }); setView('topsheet');
   };
@@ -438,7 +440,7 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
     projectId: e.kind === 'budget' ? e.id : newId('prj'),
     projectTitle: e.kind === 'budget' ? e.title : `${e.title} (da versione)`,
     fringes: e.fringes, categories: migrateCategories(e.categories),
-    availableBudget: e.availableBudget || null, globals: e.globals || DEFAULT_GLOBALS, markups: e.markups || [], schedule: e.schedule || null,
+    availableBudget: e.availableBudget || null, globals: e.globals || DEFAULT_GLOBALS, markups: e.markups || [], schedule: e.schedule || null, taxCredit: e.taxCredit || null,
     share: e.kind === 'budget' && e.ownerId ? { ownerId: e.ownerId, role: e.role || 'view', ownerEmail: e.ownerEmail || '' } : null,
   });
 
@@ -607,6 +609,7 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
           {view === 'mic' && (
             <MicView
               projectTitle={projectTitle} categories={computed} summary={summary} markups={markups} onMarkups={setMarkups}
+              taxCredit={taxCredit} onTaxCredit={setTaxCredit}
               onUpdateCategory={(catId, patch) => setCategories(prev => prev.map(c => c.id === catId ? { ...c, ...patch } : c))}
               onUpdateAccount={(catId, accId, patch) => setCategories(prev => mapAccount(prev, catId, accId, a => ({ ...a, ...patch })))}
             />

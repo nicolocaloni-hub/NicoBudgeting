@@ -62,6 +62,12 @@ export interface SharedInfo {
 }
 
 /** Piano di Scheduling Pro collegato al budget */
+/** Tipologia tax credit scelta per il budget (preset o aliquota a mano in %) */
+export interface TaxCreditChoice {
+  preset: string;
+  custom: number | null;
+}
+
 export interface ScheduleLink {
   projectId: string;
   name: string;
@@ -99,6 +105,7 @@ export interface ArchiveEntry {
   /** updated_at della riga online, se viene dall'account */
   updatedAt?: string;
   schedule?: ScheduleLink | null;
+  taxCredit?: TaxCreditChoice | null;
   /** budget di un altro utente (Condivisi con me) */
   ownerId?: string;
   role?: 'view' | 'edit';
