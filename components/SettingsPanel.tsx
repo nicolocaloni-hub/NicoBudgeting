@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { GlobalVar, Fringe, Markup } from '../types';
+import { GlobalVar, Fringe, Markup, ScheduleLink } from '../types';
 import { BudgetSummary, evaluate, formatEUR } from '../utils/calculations';
 import { newId } from '../utils/template';
+import { listSchedules } from '../utils/cloud';
+import { applySchedule, summarizeSchedule, ScheduleSlice, SCHEDULE_TAG } from '../utils/schedule';
 
 interface Props {
   globals: GlobalVar[];
@@ -13,6 +15,10 @@ interface Props {
   onFringes: (f: Fringe[]) => void;
   onMarkups: (m: Markup[]) => void;
   onAvailableBudget: (v: string | null) => void;
+  schedule: ScheduleLink | null;
+  onSchedule: (s: ScheduleLink | null) => void;
+  signedIn: boolean;
+  onOpenAccount: () => void;
 }
 
 const inputCls = 'w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-indigo-500/30';
@@ -49,7 +55,81 @@ const Card: React.FC<{ title: string; desc: string; children: React.ReactNode; o
   </section>
 );
 
-const SettingsPanel: React.FC<Props> = ({ globals, fringes, markups, availableBudget, summary, onGlobals, onFringes, onMarkups, onAvailableBudget }) => {
+type ScheduleRow = Awaited<ReturnType<typeof listSchedules>>[number];
+
+const SchedulePanel: React.FC<Pick<Props, 'globals' | 'onGlobals' | 'schedule' | 'onSchedule' | 'signedIn' | 'onOpenAccount'>> =
+  ({ globals, onGlobals, schedule, onSchedule, signedIn, onOpenAccount }) => {
+  const [rows, setRows] = useState<ScheduleRow[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [perWeek, setPerWeek] = useState(schedule?.daysPerWeek || 5);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true); setMsg('');
+    try { await fn(); } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+  };
+  const apply = (row: ScheduleRow, daysPerWeek: number) => {
+    const sum = summarizeSchedule(row.data as ScheduleSlice);
+    if (!sum.days) { setMsg(`«${row.name}» non ha ancora giornate pianificate: aggiungi le fine giornata nella stripboard.`); return; }
+    onGlobals(applySchedule(globals, sum, daysPerWeek));
+    onSchedule({ projectId: row.project_id, name: row.name, syncedAt: new Date().toISOString(), daysPerWeek });
+    setRows(null);
+    setMsg(`Aggiornato: ${sum.days} giorni di ripresa, ${sum.cast.length} attori con i loro giorni.`);
+  };
+  const refresh = () => run(async () => {
+    const row = (await listSchedules()).find(r => r.project_id === schedule!.projectId);
+    if (!row) { setMsg('Il piano collegato non si trova più nel tuo account.'); return; }
+    apply(row, perWeek);
+  });
+
+  return (
+    <Card title="Piano di lavorazione" desc="Collega un piano di Scheduling Pro: i giorni di ripresa e i giorni di ogni attore diventano variabili (GIORNI, SETTIMANE, CAST_NOME) da usare nelle righe.">
+      {!signedIn ? (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <span className="flex-1 text-slate-500">Serve l'account SmartSet, lo stesso di Scheduling Pro.</span>
+          <button onClick={onOpenAccount} className="h-9 px-3 rounded-lg bg-slate-900 text-white font-medium">Accedi</button>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {schedule && (
+            <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm">
+              <span className="flex-1 min-w-[200px]">Collegato a <b>{schedule.name}</b> · aggiornato il {new Date(schedule.syncedAt).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+              <button disabled={busy} onClick={refresh} className="h-8 px-3 rounded-lg bg-slate-900 text-white text-xs font-medium disabled:opacity-60">Aggiorna dal piano</button>
+              <button onClick={() => { onSchedule(null); setMsg(`Scollegato. Le variabili restano con l'ultimo valore; quelle «${SCHEDULE_TAG}» si aggiornano solo ricollegando.`); }} className="h-8 px-3 rounded-lg text-xs text-slate-500 hover:bg-slate-100">Scollega</button>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <label className="flex items-center gap-2 text-slate-600">Giorni di ripresa a settimana
+              <select value={perWeek} onChange={e => setPerWeek(Number(e.target.value))} className="h-8 rounded-md border border-slate-200 bg-white px-2">
+                <option value={5}>5</option><option value={6}>6</option>
+              </select>
+            </label>
+            <button disabled={busy} onClick={() => run(async () => setRows(await listSchedules()))} className="h-8 px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium hover:bg-slate-50 disabled:opacity-60">
+              {busy ? 'Attendi…' : schedule ? 'Cambia piano' : 'Scegli un piano'}
+            </button>
+          </div>
+          {rows && (
+            <div className="rounded-lg border border-slate-200 divide-y divide-slate-100">
+              {rows.length === 0 && <p className="px-3 py-3 text-sm text-slate-500">Nessun piano salvato online in Scheduling Pro con questo account.</p>}
+              {rows.map(r => {
+                const sum = summarizeSchedule(r.data as ScheduleSlice);
+                return (
+                  <button key={r.project_id} onClick={() => apply(r, perWeek)} className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50">
+                    <span className="flex-1 font-medium">{r.name || 'Senza titolo'}</span>
+                    <span className="text-xs text-slate-500">{sum.days} giorni · {sum.cast.length} attori</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {msg && <p className="text-sm text-slate-600" role="status">{msg}</p>}
+        </div>
+      )}
+    </Card>
+  );
+};
+
+const SettingsPanel: React.FC<Props> = ({ globals, fringes, markups, availableBudget, summary, onGlobals, onFringes, onMarkups, onAvailableBudget, schedule, onSchedule, signedIn, onOpenAccount }) => {
   const upG = (id: string, p: Partial<GlobalVar>) => onGlobals(globals.map(g => g.id === id ? { ...g, ...p } : g));
   const upF = (id: string, p: Partial<Fringe>) => onFringes(fringes.map(f => f.id === id ? { ...f, ...p } : f));
   const upM = (id: string, p: Partial<Markup>) => onMarkups(markups.map(m => m.id === id ? { ...m, ...p } : m));
@@ -72,6 +152,8 @@ const SettingsPanel: React.FC<Props> = ({ globals, fringes, markups, availableBu
           )}
         </div>
       </Card>
+
+      <SchedulePanel globals={globals} onGlobals={onGlobals} schedule={schedule} onSchedule={onSchedule} signedIn={signedIn} onOpenAccount={onOpenAccount} />
 
       <Card title="Variabili globali" desc="Usale nelle righe al posto dei numeri (es. SETTIMANE*5). Cambi il valore qui, cambiano tutte le righe che le usano. Se rinomini una variabile, aggiorna le formule che la usano."
         onAdd={() => onGlobals([...globals, { id: newId('g'), name: `VAR${globals.length + 1}`, value: 1, description: '' }])} addLabel="+ Nuova variabile">

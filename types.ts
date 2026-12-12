@@ -54,6 +54,14 @@ export interface Account {
   forecast?: number | null;
 }
 
+/** Piano di Scheduling Pro collegato al budget */
+export interface ScheduleLink {
+  projectId: string;
+  name: string;
+  syncedAt: string;
+  daysPerWeek: number;
+}
+
 export interface Cost {
   id: string;
   /** YYYY-MM-DD */
@@ -83,6 +91,7 @@ export interface ArchiveEntry {
   kind?: 'budget' | 'version';
   /** updated_at della riga online, se viene dall'account */
   updatedAt?: string;
+  schedule?: ScheduleLink | null;
   title: string;
   date: string;
   total: number;

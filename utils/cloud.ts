@@ -126,3 +126,11 @@ export async function completeEmailLink(code: string): Promise<void> {
   await supabase.auth.exchangeCodeForSession(code).catch(() => {});
 }
 
+
+/** Piani di lavorazione dell'utente in Scheduling Pro (stesso account, tabella scheduling_projects). */
+export async function listSchedules(): Promise<{ project_id: string; name: string; data: unknown; updated_at: string }[]> {
+  const { data, error } = await supabase.from('scheduling_projects').select('project_id,name,data,updated_at')
+    .eq('deleted', false).order('updated_at', { ascending: false });
+  fail(error);
+  return data || [];
+}
