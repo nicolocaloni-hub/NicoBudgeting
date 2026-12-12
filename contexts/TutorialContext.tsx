@@ -47,18 +47,23 @@ export const TutorialProvider: React.FC<{ children: ReactNode }> = ({ children }
       },
       {
         target: '.tutorial-budget-header',
-        content: 'Qui in alto vedi il titolo del progetto (clicca per modificarlo), il totale del budget e il budget disponibile calcolato in tempo reale.',
+        content: 'In alto: il titolo del progetto (cliccalo per modificarlo), il totale generale e, se hai indicato il budget disponibile, il margine o lo sforamento.',
         placement: 'bottom',
       },
       {
         target: '.tutorial-budget-add-category',
-        content: 'Usa questo pulsante per aggiungere una nuova cartella (categoria) al tuo budget. Puoi anche aggiungere voci ed eliminare righe direttamente dalla tabella.',
+        content: 'Il top sheet divide il budget in sopra la linea, produzione, post-produzione e altri costi. Clicca una categoria per vederne i conti, poi un conto per scriverne le voci come in un foglio di calcolo: Invio passa alla riga sotto.',
         placement: 'top',
       },
       {
         target: 'body',
-        content: 'Usa il menu laterale (o l\'icona in alto a sinistra su mobile) per navigare tra l\'Editor, l\'Archivio e i Report, e per salvare il tuo budget.',
+        content: 'Nelle celle puoi scrivere formule e usare le variabili globali, ad esempio GIORNI*350 o 3x150. Le variabili, gli oneri sociali e le maggiorazioni si impostano in «Globali e oneri».',
         placement: 'center',
+      },
+      {
+        target: '.tutorial-budget-sidebar',
+        content: 'Dal menu: Preventivo MiC (voci DGCA e massimali del tax credit), Consuntivo, Report e stampa completa, Archivio delle versioni. In fondo puoi accedere con l\'account SmartSet per salvare online.',
+        placement: 'right',
       }
     ],
     cashflow: [
