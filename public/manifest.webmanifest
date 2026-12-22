@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "name": "Plan Budget Pro · SmartSet",
+  "short_name": "Plan Budget",
+  "description": "Budget cinematografico, preventivo MiC e cashflow.",
+  "lang": "it",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#f8fafc",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

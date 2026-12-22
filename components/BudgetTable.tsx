@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Category, Account, BudgetLine, GlobalVar, Fringe, UnitType } from '../types';
-import { BudgetSummary, evaluate, isFormula, formatEUR, sectionColor, SECTIONS, sectionOf } from '../utils/calculations';
+import { BudgetSummary, tryEvaluate, isFormula, formatEUR, sectionColor, SECTIONS, sectionOf } from '../utils/calculations';
 
 export type NavState =
   | { type: 'root' }
@@ -459,19 +459,22 @@ type NumProps = {
   boxed?: boolean;
 };
 
+const FIELD_LABEL: Record<Field, string> = { description: 'Descrizione', amount: 'Quantità', multiplierX: 'Moltiplicatore', rate: 'Tariffa in euro' };
+
 const NumCell: React.FC<NumProps> = props => <td className="px-1 py-1"><NumInput {...props} /></td>;
 
 const NumInput: React.FC<NumProps> = ({ line, field, idx, globals, onKey, set, boxed }) => {
   const raw = String(line[field] ?? '');
   const formula = isFormula(raw);
-  const val = evaluate(raw, globals);
-  const invalid = formula && val === 0 && raw.trim() !== '0';
+  const result = tryEvaluate(raw, globals);
+  const invalid = result === null;
+  const val = result ?? 0;
   return (
     <>
       <input data-cell={`${line.id}:${field}`} value={raw} inputMode={formula ? 'text' : 'decimal'} onKeyDown={e => onKey(e, idx, field)}
-        onChange={e => set(line.id, field, e.target.value)} aria-label={field}
+        onChange={e => set(line.id, field, e.target.value)} aria-label={FIELD_LABEL[field]} aria-invalid={invalid}
         className={`${cellCls} ${boxed ? 'mt-0.5 h-9 border border-slate-200' : ''} text-right font-mono tabular-nums ${field === 'rate' ? 'text-slate-900 font-medium' : 'text-slate-700'} ${invalid ? 'ring-1 ring-red-300 bg-red-50' : ''}`} />
-      {formula && <div className={`-mt-0.5 pr-2 text-right font-mono text-[11px] ${invalid ? 'text-red-500' : 'text-slate-400'}`}>{invalid ? 'formula?' : `= ${val.toLocaleString('it-IT', { maximumFractionDigits: 2 })}`}</div>}
+      {(formula || invalid) && <div role={invalid ? 'alert' : undefined} className={`-mt-0.5 pr-2 text-right font-mono text-[11px] ${invalid ? 'text-red-500' : 'text-slate-400'}`}>{invalid ? 'non valida: vale 0' : `= ${val.toLocaleString('it-IT', { maximumFractionDigits: 2 })}`}</div>}
     </>
   );
 };

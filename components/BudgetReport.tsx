@@ -1,10 +1,7 @@
 import React, { useState } from 'react';
 import { Category, Fringe, GlobalVar, Markup, ReportNotes } from '../types';
 import { BudgetSummary, formatEUR } from '../utils/calculations';
-import { exportBudgetPdf } from '../utils/exportBudgetPdf';
-import { exportClassicPdf } from '../utils/exportClassicPdf';
-import { db } from '../firebase';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { readLocal, saveLocal } from '../utils/storage';
 
 interface BudgetReportProps {
   projectId: string;
@@ -21,21 +18,22 @@ interface BudgetReportProps {
 
 const BudgetReport: React.FC<BudgetReportProps> = ({ projectId, projectTitle, categories, fringes, globals, markups, availableBudget, summary, grandTotal, onBack }) => {
   const STORAGE_KEY = `ncbp_reportNotes_${projectId}`;
-  const [notes, setNotes] = useState<ReportNotes>(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    return saved ? JSON.parse(saved) : { leftNote: '', rightNote: '' };
-  });
+  const [notes, setNotes] = useState<ReportNotes>(() => readLocal(STORAGE_KEY, { leftNote: '', rightNote: '' }));
   const [isSharing, setIsSharing] = useState(false);
 
   const saveNotes = (updated: Partial<ReportNotes>) => {
     const next = { ...notes, ...updated };
     setNotes(next);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    saveLocal(STORAGE_KEY, next);
   };
 
-  const handlePrint = () => {
-    // Esporta come PDF
-    exportBudgetPdf({
+  // le librerie PDF pesano: si scaricano solo quando servono
+  const handleClassic = async () => {
+    try { (await import('../utils/exportClassicPdf')).exportClassicPdf({ title: projectTitle, categories, fringes, globals, summary }); }
+    catch (e) { console.error('PDF', e); alert('Non riesco a creare il PDF. Controlla la connessione e riprova.'); }
+  };
+  const handlePrint = async () => {
+    try { (await import('../utils/exportBudgetPdf')).exportBudgetPdf({
       productionTitle: projectTitle,
       version: "1.0",
       exportDate: new Date().toISOString(),
@@ -45,12 +43,15 @@ const BudgetReport: React.FC<BudgetReportProps> = ({ projectId, projectTitle, ca
       categories,
       fringes,
       summary
-    });
+    }); }
+    catch (e) { console.error('PDF', e); alert('Non riesco a creare il PDF. Controlla la connessione e riprova.'); }
   };
 
   const handleShare = async () => {
     try {
       setIsSharing(true);
+      const { collection, addDoc, serverTimestamp } = await import('firebase/firestore/lite');
+      const { db } = await import('../firebase');
       
       // Salva il budget su Firestore
       const docRef = await addDoc(collection(db, 'shared_budgets'), {
@@ -78,6 +79,7 @@ const BudgetReport: React.FC<BudgetReportProps> = ({ projectId, projectTitle, ca
         alert("Link copiato negli appunti!");
       }
     } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return; // ha chiuso il pannello di condivisione
       console.error("Errore condivisione:", err);
       alert("Si è verificato un errore durante la condivisione.");
     } finally {
@@ -102,7 +104,7 @@ const BudgetReport: React.FC<BudgetReportProps> = ({ projectId, projectTitle, ca
         
         <div className="flex items-center gap-2 shrink-0 ml-2">
           <button
-            onClick={() => exportClassicPdf({ title: projectTitle, categories, fringes, globals, summary })}
+            onClick={handleClassic}
             title="Top sheet e dettaglio di ogni conto, impaginazione classica"
             className="h-10 px-3 flex items-center gap-2 bg-slate-900 text-white rounded-xl text-sm font-medium hover:bg-slate-700"
           >
