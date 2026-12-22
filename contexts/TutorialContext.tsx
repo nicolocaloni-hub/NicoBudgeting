@@ -1,11 +1,14 @@
-import React, { createContext, useContext, useState, ReactNode } from 'react';
-import Joyride, { Step, CallBackProps, STATUS } from 'react-joyride';
+import React, { createContext, lazy, Suspense, useContext, useState, ReactNode } from 'react';
+import type { Step, CallBackProps } from 'react-joyride';
 import { useSettings } from './SettingsContext';
 
 interface TutorialContextType {
   startTutorial: (tutorialId: string) => void;
   stopTutorial: () => void;
 }
+
+// il tutorial si scarica solo quando qualcuno lo avvia
+const Joyride = lazy(() => import('react-joyride'));
 
 const TutorialContext = createContext<TutorialContextType | undefined>(undefined);
 
@@ -18,7 +21,7 @@ export const TutorialProvider: React.FC<{ children: ReactNode }> = ({ children }
     hub: [
       {
         target: 'body',
-        content: 'Benvenuto in NicoBudget Pro! Questo tutorial ti guiderà attraverso le funzionalità principali.',
+        content: 'Benvenuto in Plan Budget Pro! Questo tutorial ti guiderà attraverso le funzionalità principali.',
         placement: 'center',
         disableBeacon: true,
       },
@@ -99,7 +102,7 @@ export const TutorialProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   const handleJoyrideCallback = (data: CallBackProps) => {
     const { status, action } = data;
-    const finishedStatuses: string[] = [STATUS.FINISHED, STATUS.SKIPPED];
+    const finishedStatuses: string[] = ['finished', 'skipped'];
     if (finishedStatuses.includes(status)) {
       setRun(false);
       // Se finisce il tutorial dell'hub, imposta il flag per continuare
@@ -112,7 +115,7 @@ export const TutorialProvider: React.FC<{ children: ReactNode }> = ({ children }
   return (
     <TutorialContext.Provider value={{ startTutorial, stopTutorial }}>
       {children}
-      <Joyride
+      {run && <Suspense fallback={null}><Joyride
         steps={steps}
         run={run}
         continuous
@@ -171,7 +174,7 @@ export const TutorialProvider: React.FC<{ children: ReactNode }> = ({ children }
           next: 'Avanti',
           skip: 'Salta'
         }}
-      />
+      /></Suspense>}
     </TutorialContext.Provider>
   );
 };

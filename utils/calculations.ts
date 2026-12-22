@@ -15,16 +15,16 @@ const parseNumberToken = (tok: string): number => {
 /**
  * Valuta un'espressione: numeri, variabili globali, + - * / x ( ) e %.
  * Esempi: "5", "1.200,50", "SETTIMANE*5", "(6+2)*1,5", "10%".
- * Nessun eval: parser ricorsivo. Input non valido -> 0.
+ * Nessun eval: parser ricorsivo. Campo vuoto -> 0, input non valido -> null.
  */
-export const evaluate = (input: string | number, globals: GlobalVar[]): number => {
-  if (typeof input === 'number') return isFinite(input) ? input : 0;
+export const tryEvaluate = (input: string | number, globals: GlobalVar[]): number | null => {
+  if (typeof input === 'number') return isFinite(input) ? input : null;
   // "3x5" / "3 × 5" -> moltiplicazione
   const src = (input || '').trim().replace(/^=/, '').replace(/(\d|\))\s*[xX×]\s*(?=[\d(A-Za-z_])/g, '$1*').replace(/\s+[xX×]\s+|×/g, '*');
   if (!src) return 0;
 
   const tokens = src.match(/\d[\d.,]*|[A-Za-zÀ-ÿ_][\wÀ-ÿ]*|[-+*/()%]/g);
-  if (!tokens) return 0;
+  if (!tokens) return null;
   let i = 0;
   const peek = () => tokens[i];
   const next = () => tokens[i++];
@@ -67,11 +67,14 @@ export const evaluate = (input: string | number, globals: GlobalVar[]): number =
 
   try {
     const v = expr();
-    return i === tokens.length && isFinite(v) ? v : 0;
+    return i === tokens.length && isFinite(v) ? v : null;
   } catch {
-    return 0;
+    return null;
   }
 };
+
+/** Come tryEvaluate, ma un input non valido vale 0. */
+export const evaluate = (input: string | number, globals: GlobalVar[]): number => tryEvaluate(input, globals) ?? 0;
 
 /** Vero se il campo è una formula o una variabile, non un numero semplice. */
 export const isFormula = (val: string): boolean => /[A-Za-z_()*/+×%]|\d\s*-/.test((val || '').trim());

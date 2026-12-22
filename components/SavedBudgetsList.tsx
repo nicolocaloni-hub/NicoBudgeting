@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ArchiveEntry } from '../types';
 import { formatEUR } from '../utils/calculations';
 
@@ -11,11 +11,14 @@ interface SavedBudgetsListProps {
   onOpenAccount: () => void;
   onCompare: (entry: ArchiveEntry) => void;
   onBack: () => void;
+  onBackup: () => void;
+  onRestore: (file: File) => void;
 }
 
-const SavedBudgetsList: React.FC<SavedBudgetsListProps> = ({ archive, signedIn, onLoad, onRename, onDelete, onOpenAccount, onCompare }) => {
+const SavedBudgetsList: React.FC<SavedBudgetsListProps> = ({ archive, signedIn, onLoad, onRename, onDelete, onOpenAccount, onCompare, onBackup, onRestore }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [tempTitle, setTempTitle] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
   const budgets = archive.filter(a => a.kind === 'budget' && !a.ownerId);
   const shared = archive.filter(a => a.kind === 'budget' && a.ownerId);
   const versions = archive.filter(a => a.kind !== 'budget');
@@ -77,9 +80,20 @@ const SavedBudgetsList: React.FC<SavedBudgetsListProps> = ({ archive, signedIn, 
         </div>
       )}
 
-      {signedIn && section("Altri budget", "Progetti vivi: riaprendoli continui a modificarli.", budgets, "Nessun altro budget. Con «Nuovo budget» quello attuale resta qui.")}
+      {(signedIn || budgets.length > 0) && section("Altri budget", "Progetti vivi: riaprendoli continui a modificarli.", budgets, "Nessun altro budget. Con «Nuovo budget» quello attuale resta qui.")}
       {signedIn && shared.length > 0 && section("Condivisi con me", "Budget di altri account SmartSet. Chi lo possiede decide se puoi modificarlo.", shared, "")}
       {section("Versioni salvate", "Copie congelate (es. versione inviata alla Film Commission). Aprirne una crea una copia modificabile.", versions, "Nessuna versione. Usa «Salva versione» nel menu.")}
+
+      <section>
+        <h2 className="text-base font-semibold">Backup su file</h2>
+        <p className="text-sm text-slate-500">Un file con budget, versioni e cashflow di questo browser. Utile per cambiare dispositivo o tenerne una copia tua.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button onClick={onBackup} className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-slate-900 hover:bg-slate-700">Scarica backup</button>
+          <button onClick={() => fileRef.current?.click()} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 border border-slate-200 hover:bg-slate-50">Ripristina da file</button>
+          <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" aria-label="File di backup"
+            onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onRestore(f); }} />
+        </div>
+      </section>
     </div>
   );
 };

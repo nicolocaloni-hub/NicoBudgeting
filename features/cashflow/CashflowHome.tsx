@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { ArchiveEntry } from '../../types';
 import { CashflowSettings, CashflowMovement } from '../../types/cashflow';
-import { useSettings } from '../../contexts/SettingsContext';
+import { addDays, cashflowTotals, periodError, todayISO } from '../../utils/cashflow';
+import { tryEvaluate } from '../../utils/calculations';
+import { readLocal, saveLocal } from '../../utils/storage';
 import { useTutorial } from '../../contexts/TutorialContext';
 
 const ARCHIVE_KEY = 'nicobudget_archive_v1';
@@ -9,44 +11,31 @@ const SETTINGS_KEY_PREFIX = 'nccf_settings_';
 const MOVEMENTS_KEY_PREFIX = 'nccf_movements_';
 
 const getInitialSettings = (productionId: string): CashflowSettings => {
-  const now = new Date();
-  const thirtyDaysLater = new Date(now.getTime() + 30 * 86400000);
+  const today = todayISO();
   return {
     productionId,
-    startDate: now.toISOString().split('T')[0],
-    endDate: thirtyDaysLater.toISOString().split('T')[0],
+    startDate: today,
+    endDate: addDays(today, 30),
     initialCash: 10000,
     threshold: 2000
   };
 };
 
 const CashflowHome: React.FC<{ onSelect: (id: string) => void, onBack: () => void }> = ({ onSelect, onBack }) => {
-  const { t } = useSettings();
   const { startTutorial } = useTutorial();
-  const [productions, setProductions] = useState<ArchiveEntry[]>(() => {
-    const saved = localStorage.getItem(ARCHIVE_KEY);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {
-        return [];
-      }
-    }
-    return [];
-  });
+  const [productions, setProductions] = useState<ArchiveEntry[]>(() => readLocal(ARCHIVE_KEY, []));
   const [editingSettings, setEditingSettings] = useState<CashflowSettings | null>(null);
   const [productionToDelete, setProductionToDelete] = useState<string | null>(null);
   
   // Stati per la creazione di un nuovo cashflow
   const [isCreationModalOpen, setIsCreationModalOpen] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
   const [newFlowData, setNewFlowData] = useState(() => {
     const now = new Date();
-    const dateStr = now.toISOString().split('T')[0];
+    const dateStr = todayISO(now);
     return {
       title: `NUOVO CASHFLOW ${now.toLocaleDateString('it-IT')}`,
       date: dateStr,
-      endDate: dateStr,
+      endDate: addDays(dateStr, 30),
       initialCash: ''
     };
   });
@@ -58,52 +47,21 @@ const CashflowHome: React.FC<{ onSelect: (id: string) => void, onBack: () => voi
     }
   }, [startTutorial]);
 
-  const getProductionStats = (prodId: string, initialCash: number) => {
-    const savedMoves = localStorage.getItem(`${MOVEMENTS_KEY_PREFIX}${prodId}`);
-    if (!savedMoves) return { balance: initialCash };
-    
-    try {
-      const movements: CashflowMovement[] = JSON.parse(savedMoves);
-      
-      const inflow = movements
-        .filter(m => m.type === 'in')
-        .reduce((sum, m) => sum + m.amount, 0);
-        
-      const spent = movements
-        .filter(m => m.type === 'out')
-        .reduce((sum, m) => sum + m.amount, 0);
-        
-      return { balance: initialCash + inflow - spent };
-    } catch {
-      return { balance: initialCash };
-    }
-  };
-
   const handleOpenSettings = (prod: ArchiveEntry) => {
-    const savedSettings = localStorage.getItem(`${SETTINGS_KEY_PREFIX}${prod.id}`);
-    if (savedSettings) {
-      setEditingSettings(JSON.parse(savedSettings));
-    } else {
-      setEditingSettings(getInitialSettings(prod.id));
-    }
+    setEditingSettings(readLocal<CashflowSettings | null>(`${SETTINGS_KEY_PREFIX}${prod.id}`, null) || getInitialSettings(prod.id));
   };
 
   const handleCreateNewFlow = () => {
-    // Parsing robusto: rimuove spazi e converte virgola in punto per parseFloat
-    const rawVal = newFlowData.initialCash.trim().replace(',', '.');
-    const cash = parseFloat(rawVal);
-    
-    if (isNaN(cash)) {
+    // stesso lettore del budget: "10.000" vale diecimila, non dieci
+    const cash = tryEvaluate(newFlowData.initialCash.replace(/[€\s]/g, ''), []);
+    if (cash === null) {
       alert("Inserire un importo valido per la cassa iniziale.");
       return;
     }
 
-    if (newFlowData.endDate < newFlowData.date) {
-      alert("La data di fine non può essere precedente alla data di inizio.");
-      return;
-    }
+    const wrong = periodError(newFlowData.date, newFlowData.endDate);
+    if (wrong) { alert(wrong); return; }
 
-    setIsSaving(true);
     const newId = 'prj-' + Math.random().toString(36).substr(2, 9);
     
     // 1. Crea l'entry in archivio
@@ -116,8 +74,6 @@ const CashflowHome: React.FC<{ onSelect: (id: string) => void, onBack: () => voi
       fringes: []
     };
 
-    const nextProductions = [newEntry, ...productions];
-    localStorage.setItem(ARCHIVE_KEY, JSON.stringify(nextProductions));
 
     // 2. Crea le impostazioni Cashflow
     const newSettings: CashflowSettings = {
@@ -127,14 +83,13 @@ const CashflowHome: React.FC<{ onSelect: (id: string) => void, onBack: () => voi
       initialCash: cash,
       threshold: cash * 0.1 // 10% di default
     };
-    localStorage.setItem(`${SETTINGS_KEY_PREFIX}${newId}`, JSON.stringify(newSettings));
+    if (!saveLocal(`${SETTINGS_KEY_PREFIX}${newId}`, newSettings) || !saveLocal(ARCHIVE_KEY, [newEntry, ...productions])) {
+      localStorage.removeItem(`${SETTINGS_KEY_PREFIX}${newId}`);
+      alert('Spazio del browser esaurito: il cashflow non è stato creato.');
+      return;
+    }
 
-    // 3. Navigazione
-    setTimeout(() => {
-      setIsSaving(false);
-      setIsCreationModalOpen(false);
-      onSelect(newId);
-    }, 500);
+    onSelect(newId);
   };
 
   const handleDeleteProduction = (id: string) => {
@@ -155,17 +110,19 @@ const CashflowHome: React.FC<{ onSelect: (id: string) => void, onBack: () => voi
 
   const saveSettings = () => {
     if (!editingSettings) return;
-    localStorage.setItem(`${SETTINGS_KEY_PREFIX}${editingSettings.productionId}`, JSON.stringify(editingSettings));
+    const wrong = periodError(editingSettings.startDate, editingSettings.endDate);
+    if (wrong) { alert(wrong); return; }
+    if (!saveLocal(`${SETTINGS_KEY_PREFIX}${editingSettings.productionId}`, editingSettings)) { alert('Spazio del browser esaurito: i parametri non sono stati salvati.'); return; }
     onSelect(editingSettings.productionId);
   };
 
-  const isCreateDisabled = isSaving || !newFlowData.initialCash || newFlowData.endDate < newFlowData.date;
+  const isCreateDisabled = !newFlowData.initialCash || newFlowData.endDate < newFlowData.date;
 
   return (
     <div className={`min-h-screen bg-slate-50 p-6 md:p-12 font-sans ${(editingSettings || isCreationModalOpen) ? 'overflow-hidden' : ''}`}>
       <div className="max-w-4xl mx-auto space-y-8">
         <header className="flex items-center justify-between">
-          <button onClick={onBack} className="p-2 hover:bg-white rounded-xl text-slate-400 border border-transparent hover:border-slate-200 transition-all">
+          <button onClick={onBack} aria-label="Torna alla suite" className="p-2 hover:bg-white rounded-xl text-slate-400 border border-transparent hover:border-slate-200 transition-all">
             <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
           </button>
           <div className="text-center">
@@ -176,6 +133,7 @@ const CashflowHome: React.FC<{ onSelect: (id: string) => void, onBack: () => voi
             onClick={() => startTutorial('cashflow')} 
             className="p-1.5 hover:bg-white rounded-xl text-indigo-400 hover:text-indigo-600 border border-transparent hover:border-slate-200 transition-all"
             title="Avvia Tutorial"
+            aria-label="Avvia Tutorial"
           >
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
           </button>
@@ -188,15 +146,13 @@ const CashflowHome: React.FC<{ onSelect: (id: string) => void, onBack: () => voi
             </div>
           )}
           {productions.map(prod => {
-            const savedS = localStorage.getItem(`${SETTINGS_KEY_PREFIX}${prod.id}`);
-            const initialC = savedS ? JSON.parse(savedS).initialCash : 0;
-            const stats = getProductionStats(prod.id, initialC);
+            const initialC = readLocal<CashflowSettings | null>(`${SETTINGS_KEY_PREFIX}${prod.id}`, null)?.initialCash || 0;
+            const stats = cashflowTotals(initialC, readLocal<CashflowMovement[]>(`${MOVEMENTS_KEY_PREFIX}${prod.id}`, []));
             
             return (
               <div 
                 key={prod.id} 
-                onClick={() => handleOpenSettings(prod)} 
-                className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-sm hover:shadow-xl hover:border-indigo-200 transition-all cursor-pointer group relative flex flex-col min-h-[160px]"
+                className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-sm hover:shadow-xl hover:border-indigo-200 transition-all group relative flex flex-col min-h-[160px] focus-within:ring-2 focus-within:ring-indigo-500"
               >
                 <div className="flex justify-between items-start mb-4">
                   <span className="text-[10px] font-black text-slate-300 uppercase tracking-widest">{prod.date}</span>
@@ -204,13 +160,16 @@ const CashflowHome: React.FC<{ onSelect: (id: string) => void, onBack: () => voi
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
                   </div>
                 </div>
-                <h3 className="text-xl font-black text-slate-900 uppercase tracking-tight mb-1 truncate pr-8">{prod.title}</h3>
+                <h3 className="text-xl font-black text-slate-900 uppercase tracking-tight mb-1 truncate pr-8">
+                  {/* il pulsante copre tutta la scheda: si apre anche da tastiera */}
+                  <button onClick={() => handleOpenSettings(prod)} className="uppercase outline-none after:absolute after:inset-0 after:rounded-[2rem]">{prod.title}</button>
+                </h3>
                 <div className="mt-auto flex items-center justify-between">
                   <div className="flex flex-col">
                     <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Cassa Disponibile</span>
                     <p className="text-indigo-600 font-bold mono-font text-sm">{stats.balance.toLocaleString('it-IT')}€</p>
                   </div>
-                  <button onClick={(e) => { e.stopPropagation(); handleDeleteProduction(prod.id); }} className="p-3 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-2xl transition-all">
+                  <button onClick={(e) => { e.stopPropagation(); handleDeleteProduction(prod.id); }} aria-label={`Elimina ${prod.title}`} className="relative z-10 p-3 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-2xl transition-all">
                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                   </button>
                 </div>
@@ -297,7 +256,6 @@ const CashflowHome: React.FC<{ onSelect: (id: string) => void, onBack: () => voi
 
               <div className="pt-4 flex gap-3">
                 <button 
-                  disabled={isSaving}
                   onClick={() => setIsCreationModalOpen(false)} 
                   className="flex-1 py-4 text-[10px] font-black uppercase tracking-widest text-slate-400 hover:bg-slate-50 rounded-2xl transition-all h-[50px]"
                 >
@@ -308,7 +266,7 @@ const CashflowHome: React.FC<{ onSelect: (id: string) => void, onBack: () => voi
                   onClick={handleCreateNewFlow}
                   className="flex-[2] py-4 bg-indigo-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-xl shadow-indigo-100 hover:bg-indigo-500 transition-all active:scale-95 h-[50px] disabled:opacity-50 disabled:active:scale-100"
                 >
-                  {isSaving ? 'CREAZIONE...' : 'CREA'}
+                  CREA
                 </button>
               </div>
             </div>
@@ -363,7 +321,7 @@ const CashflowHome: React.FC<{ onSelect: (id: string) => void, onBack: () => voi
               <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
             </div>
             <h3 className="text-lg font-black text-slate-900 mb-2 text-center">Eliminare questa produzione?</h3>
-            <p className="text-sm text-slate-500 text-center mb-8">Questa azione rimuove definitivamente anche movimenti e dati collegati. Non può essere annullata.</p>
+            <p className="text-sm text-slate-500 text-center mb-8">Si cancellano anche i movimenti e il budget collegato nell’archivio di Plan Budget Pro. Non si può annullare.</p>
             
             <div className="flex gap-3 w-full">
               <button 

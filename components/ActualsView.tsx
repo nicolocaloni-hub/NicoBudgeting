@@ -3,6 +3,7 @@ import { Category, Account, Cost } from '../types';
 import { evaluate, formatEUR, sectionColor } from '../utils/calculations';
 import { accountActual, categoryActual, totalActual, spentOf, costsCsv } from '../utils/actuals';
 import { newId } from '../utils/template';
+import { todayISO } from '../utils/cashflow';
 
 interface Props {
   projectTitle: string;
@@ -10,7 +11,6 @@ interface Props {
   onUpdateAccount: (catId: string, accId: string, patch: Partial<Account>) => void;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
 const pct = (a: number, b: number) => (b > 0 ? (a / b) * 100 : 0);
 const inputCls = 'min-w-0 w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-indigo-500/30';
 
@@ -24,7 +24,7 @@ const ActualsView: React.FC<Props> = ({ projectTitle, categories, onUpdateAccoun
   const tot = useMemo(() => totalActual(categories), [categories]);
   const [open, setOpen] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
-  const [form, setForm] = useState({ acc: '', date: today(), supplier: '', description: '', doc: '', amount: '' });
+  const [form, setForm] = useState({ acc: '', date: todayISO(), supplier: '', description: '', doc: '', amount: '' });
   const [error, setError] = useState('');
 
   const accounts = categories.flatMap(c => c.accounts.map(a => ({ cat: c, acc: a })));
@@ -35,7 +35,7 @@ const ActualsView: React.FC<Props> = ({ projectTitle, categories, onUpdateAccoun
     const amount = evaluate(form.amount, []);
     if (!target) { setError('Scegli il conto.'); return; }
     if (!amount) { setError('Inserisci un importo.'); return; }
-    const cost: Cost = { id: newId('c'), date: form.date || today(), supplier: form.supplier.trim(), description: form.description.trim(), doc: form.doc.trim() || undefined, amount };
+    const cost: Cost = { id: newId('c'), date: form.date || todayISO(), supplier: form.supplier.trim(), description: form.description.trim(), doc: form.doc.trim() || undefined, amount };
     onUpdateAccount(target.cat.id, target.acc.id, { costs: [...(target.acc.costs || []), cost] });
     setForm(f => ({ ...f, supplier: '', description: '', doc: '', amount: '' }));
     setError('');

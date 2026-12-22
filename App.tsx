@@ -1,12 +1,17 @@
 
-import React, { useState, useEffect } from 'react';
-import BudgetApp from './components/BudgetApp';
-import CashflowHome from './features/cashflow/CashflowHome';
-import CashflowDashboard from './features/cashflow/CashflowDashboard';
+import React, { lazy, Suspense, useState, useEffect } from 'react';
 import { useSettings } from './contexts/SettingsContext';
 import { useTutorial } from './contexts/TutorialContext';
-import { db } from './firebase';
-import { doc, getDoc } from 'firebase/firestore';
+
+const BudgetApp = lazy(() => import('./components/BudgetApp'));
+const CashflowHome = lazy(() => import('./features/cashflow/CashflowHome'));
+const CashflowDashboard = lazy(() => import('./features/cashflow/CashflowDashboard'));
+
+const Loading = () => (
+  <div className="min-h-screen flex items-center justify-center bg-slate-50" role="status" aria-label="Caricamento">
+    <div className="w-8 h-8 border-2 border-slate-200 border-t-indigo-600 rounded-full animate-spin" />
+  </div>
+);
 
 type View = 'hub' | 'budget' | 'cashflow-home' | 'cashflow-dashboard';
 
@@ -68,10 +73,10 @@ const App: React.FC = () => {
   };
 
   return (
-    <>
+    <Suspense fallback={<Loading />}>
       {currentView === 'budget' && <BudgetApp onBack={() => navigate('hub')} sharedBudgetId={sharedBudgetId} authReturn={authReturn} />}
       {currentView === 'cashflow-home' && <CashflowHome onSelect={(id) => navigate('cashflow-dashboard', id)} onBack={() => navigate('hub')} />}
-      {currentView === 'cashflow-dashboard' && selectedProductionId && <CashflowDashboard productionId={selectedProductionId} onBack={() => navigate('cashflow-home')} />}
+      {currentView === 'cashflow-dashboard' && selectedProductionId && <CashflowDashboard key={selectedProductionId} productionId={selectedProductionId} onBack={() => navigate('cashflow-home')} />}
       
       {currentView === 'hub' && (
         <div className={`min-h-screen flex flex-col items-center justify-start p-6 pt-12 md:pt-24 font-sans selection:bg-indigo-500 selection:text-white transition-colors duration-500 ${theme === 'dark' ? 'bg-slate-900' : 'bg-slate-50'}`}>
@@ -80,13 +85,15 @@ const App: React.FC = () => {
             {/* Page Header */}
             <div className="text-center space-y-1 relative">
               <div className="flex flex-col items-center leading-tight">
-                <h1 className={`text-4xl font-black tracking-tighter uppercase transition-colors duration-500 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>SmartSet</h1>
+                <p className={`text-4xl font-black tracking-tighter uppercase transition-colors duration-500 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>SmartSet</p>
                 <div className="relative inline-block">
                   <div className="absolute right-full pr-4 top-1">
                     <button 
                       onClick={() => setShowSettings(!showSettings)}
                       className="tutorial-settings-btn text-slate-400 hover:text-indigo-600 transition-colors duration-300 focus:outline-none"
                       title={t.theme}
+                      aria-label={`${t.theme}, ${t.language}`}
+                      aria-expanded={showSettings}
                     >
                       <svg className={`w-8 h-8 transition-transform duration-500 ${showSettings ? 'rotate-90' : 'rotate-0'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
@@ -158,9 +165,10 @@ const App: React.FC = () => {
 
             <div className="space-y-4">
               {/* Plan budget pro Card */}
-              <div 
+              <button
+                type="button"
                 onClick={() => navigate('budget')}
-                className={`tutorial-budget-banner group relative p-6 rounded-[2rem] border shadow-sm hover:shadow-xl cursor-pointer transition-all duration-300 ${theme === 'dark' ? 'bg-slate-800 border-slate-700 hover:border-indigo-500' : 'bg-white border-slate-100 hover:border-indigo-200'}`}
+                className={`tutorial-budget-banner group relative w-full text-left p-6 rounded-[2rem] border shadow-sm hover:shadow-xl cursor-pointer transition-all duration-300 ${theme === 'dark' ? 'bg-slate-800 border-slate-700 hover:border-indigo-500' : 'bg-white border-slate-100 hover:border-indigo-200'}`}
               >
                 <div className="flex items-start gap-5">
                   <div className={`w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 transition-all duration-300 shadow-inner ${theme === 'dark' ? 'bg-indigo-900/50 text-indigo-400 group-hover:bg-indigo-500 group-hover:text-white' : 'bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white'}`}>
@@ -177,12 +185,13 @@ const App: React.FC = () => {
                     <p className={`text-xs leading-relaxed font-medium transition-colors duration-500 ${theme === 'dark' ? 'text-slate-400' : 'text-slate-400'}`}>{t.planBudgetDesc}</p>
                   </div>
                 </div>
-              </div>
+              </button>
 
               {/* Cashflow Daily Card */}
-              <div 
+              <button
+                type="button"
                 onClick={() => navigate('cashflow-home')}
-                className={`tutorial-cashflow-banner group relative p-6 rounded-[2rem] border shadow-sm hover:shadow-xl cursor-pointer transition-all duration-300 ${theme === 'dark' ? 'bg-slate-800 border-slate-700 hover:border-emerald-500' : 'bg-white border-slate-100 hover:border-emerald-200'}`}
+                className={`tutorial-cashflow-banner group relative w-full text-left p-6 rounded-[2rem] border shadow-sm hover:shadow-xl cursor-pointer transition-all duration-300 ${theme === 'dark' ? 'bg-slate-800 border-slate-700 hover:border-emerald-500' : 'bg-white border-slate-100 hover:border-emerald-200'}`}
               >
                 <div className="flex items-start gap-5">
                   <div className={`w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 transition-all duration-300 shadow-inner ${theme === 'dark' ? 'bg-emerald-900/50 text-emerald-400 group-hover:bg-emerald-500 group-hover:text-white' : 'bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white'}`}>
@@ -198,7 +207,7 @@ const App: React.FC = () => {
                     <p className={`text-[10px] font-black uppercase tracking-[0.15em] mb-2 transition-colors duration-500 ${theme === 'dark' ? 'text-emerald-400' : 'text-emerald-600'}`}>{t.cashflowSub}</p>
                   </div>
                 </div>
-              </div>
+              </button>
             </div>
 
             <div className="text-center pt-8 flex flex-col items-center gap-1.5">
@@ -217,7 +226,7 @@ const App: React.FC = () => {
           </div>
         </div>
       )}
-    </>
+    </Suspense>
   );
 };
 

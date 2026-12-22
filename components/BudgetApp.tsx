@@ -1,15 +1,10 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { GlobalVar, Fringe, Category, BudgetLine, ArchiveEntry, Markup, ScheduleLink, SharedInfo, TaxCreditChoice } from '../types';
 import Sidebar, { BudgetView } from './Sidebar';
 import BudgetTable, { NavState } from './BudgetTable';
-import BudgetReport from './BudgetReport';
 import SavedBudgetsList from './SavedBudgetsList';
 import SettingsPanel from './SettingsPanel';
-import MicView from './MicView';
 import ActualsView from './ActualsView';
-import CompareView from './CompareView';
-import ImportModal from './ImportModal';
-import ShareModal from './ShareModal';
 import { mergeImport, type ImportedLine } from '../utils/importBudget';
 import Modal from './Modal';
 import AccountModal, { CloudState } from './AccountModal';
@@ -19,6 +14,15 @@ import { recalculateBudget, summarize, formatEUR } from '../utils/calculations';
 import { createEmptyLine, getChartOfAccountsTemplate, migrateCategories, newId } from '../utils/template';
 import { useSettings } from '../contexts/SettingsContext';
 import { useTutorial } from '../contexts/TutorialContext';
+import { UndoHistory } from '../utils/history';
+import { downloadText, exportBackup, importBackup, readLocal, saveLocal } from '../utils/storage';
+
+// viste pesanti o poco usate: scaricate alla prima apertura
+const BudgetReport = lazy(() => import('./BudgetReport'));
+const MicView = lazy(() => import('./MicView'));
+const CompareView = lazy(() => import('./CompareView'));
+const ImportModal = lazy(() => import('./ImportModal'));
+const ShareModal = lazy(() => import('./ShareModal'));
 
 const ARCHIVE_KEY = 'nicobudget_archive_v1';
 const CURRENT_PROJECT_KEY = 'nicobudget_current_v1';
@@ -45,6 +49,9 @@ type Snapshot = {
   /** budget di un altro utente aperto da "Condivisi con me" */
   share?: SharedInfo | null;
 };
+
+/** Ciò che si può annullare: i dati del budget, non la schermata aperta. */
+type Editable = Pick<Snapshot, 'projectTitle' | 'fringes' | 'globals' | 'markups' | 'categories' | 'availableBudget'> & { schedule: ScheduleLink | null; taxCredit: TaxCreditChoice | null };
 
 const loadCurrent = (): Snapshot | null => {
   try {
@@ -94,9 +101,8 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
   const { startTutorial } = useTutorial();
   const [initial] = useState(loadCurrent);
 
-  const [archive, setArchive] = useState<ArchiveEntry[]>(() => {
-    try { return JSON.parse(localStorage.getItem(ARCHIVE_KEY) || '[]'); } catch { return []; }
-  });
+  const [archive, setArchive] = useState<ArchiveEntry[]>(() => readLocal(ARCHIVE_KEY, []));
+  const [storageFull, setStorageFull] = useState(false);
   const [projectId, setProjectId] = useState(() => initial?.projectId || newId('prj'));
   const [projectTitle, setProjectTitleRaw] = useState(() => initial?.projectTitle || t.newProject);
   const [fringes, setFringesRaw] = useState<Fringe[]>(() => initial?.fringes || DEFAULT_FRINGES);
@@ -126,15 +132,14 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
     const guard = <T,>(fn: (v: T) => void) => (v: T) => { if (!readOnlyRef.current) fn(v); };
     return [guard(setProjectTitleRaw), guard(setFringesRaw), guard(setGlobalsRaw), guard(setMarkupsRaw), guard(setCategoriesRaw), guard(setAvailableBudgetRaw), guard(setScheduleRaw), guard(setTaxCreditRaw)] as const;
   }, []);
+  const restoring = useRef(false);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [conflict, setConflict] = useState<cloudApi.CloudRow | null>(null);
   const [compareWith, setCompareWith] = useState<ArchiveEntry | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
   // ultimo stato sincronizzato per budget su questo dispositivo (sopravvive ai ricaricamenti)
-  const syncMeta = useRef<Record<string, SyncMeta>>((() => {
-    try { return JSON.parse(localStorage.getItem(SYNC_META_KEY) || '{}'); } catch { return {}; }
-  })());
-  const setMeta = (id: string, m: SyncMeta) => { syncMeta.current[id] = m; localStorage.setItem(SYNC_META_KEY, JSON.stringify(syncMeta.current)); };
+  const syncMeta = useRef<Record<string, SyncMeta>>(readLocal(SYNC_META_KEY, {}));
+  const setMeta = (id: string, m: SyncMeta) => { syncMeta.current[id] = m; saveLocal(SYNC_META_KEY, syncMeta.current); };
 
   // Totali sempre derivati: cambiare un onere, un globale o eliminare un conto aggiorna tutto.
   const computed = useMemo(() => recalculateBudget(categories, globals, fringes), [categories, globals, fringes]);
@@ -159,12 +164,15 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
     if (!sharedBudgetId) return;
     (async () => {
       try {
-        const { doc, getDoc } = await import('firebase/firestore');
+        const { doc, getDoc } = await import('firebase/firestore/lite');
         const { db } = await import('../firebase');
         const snap = await getDoc(doc(db, 'shared_budgets', sharedBudgetId));
         if (snap.exists()) {
           const data = snap.data();
           const id = newId('prj');
+          // aprire un link non deve cancellare il budget che era aperto qui
+          persistArchive(stashCurrent(latest.current.archive));
+          setShare(null);
           setProjectId(id);
           setProjectTitleRaw(data.title + ' (Condiviso)');
           setCategoriesRaw(migrateCategories(JSON.parse(data.categories)));
@@ -201,19 +209,69 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
 
   useEffect(() => {
     if (isLoadingShared) return;
-    const timer = setTimeout(() => {
+    const save = () => {
+      if (restoring.current) return;
       const data: Snapshot = { projectId, projectTitle, fringes, categories: computed, availableBudget, globals, markups, schedule, taxCredit, share };
-      localStorage.setItem(CURRENT_PROJECT_KEY, JSON.stringify(data));
-    }, 600);
-    return () => clearTimeout(timer);
+      setStorageFull(!saveLocal(CURRENT_PROJECT_KEY, data));
+    };
+    const timer = setTimeout(save, 600);
+    // chiudendo la scheda entro i 600 ms le ultime cifre andrebbero perse
+    window.addEventListener('pagehide', save);
+    return () => { clearTimeout(timer); window.removeEventListener('pagehide', save); };
   }, [projectId, projectTitle, fringes, computed, availableBudget, globals, markups, schedule, taxCredit, share, isLoadingShared]);
 
+  // --- Annulla / ripeti ---
+  const editable = useMemo((): Editable => ({ projectTitle, fringes, globals, markups, categories, availableBudget, schedule, taxCredit }),
+    [projectTitle, fringes, globals, markups, categories, availableBudget, schedule, taxCredit]);
+  const [history] = useState(() => new UndoHistory<Editable>());
+  const historyOf = useRef<string | null>(null);   // budget a cui si riferisce la cronologia; null = da ripartire
+  const [undoState, setUndoState] = useState({ undo: false, redo: false });
+  const syncHistory = useCallback(() => {
+    if (historyOf.current !== projectId) { historyOf.current = projectId; history.reset(editable); }
+    else history.record(editable);
+    setUndoState({ undo: history.canUndo, redo: history.canRedo });
+  }, [editable, projectId, history]);
+  useEffect(() => {
+    if (isLoadingShared) return;
+    // una pausa nella digitazione chiude il passo: si annulla la cifra, non il singolo tasto
+    const timer = setTimeout(syncHistory, 500);
+    return () => clearTimeout(timer);
+  }, [syncHistory, isLoadingShared]);
+
+  const stepHistory = useCallback((dir: 'undo' | 'redo') => {
+    if (readOnlyRef.current) return;
+    syncHistory();
+    const s = history[dir]();
+    if (!s) return;
+    setProjectTitleRaw(s.projectTitle); setFringesRaw(s.fringes); setGlobalsRaw(s.globals); setMarkupsRaw(s.markups);
+    setCategoriesRaw(s.categories); setAvailableBudgetRaw(s.availableBudget); setScheduleRaw(s.schedule); setTaxCreditRaw(s.taxCredit);
+    setUndoState({ undo: history.canUndo, redo: history.canRedo });
+  }, [history, syncHistory]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      // dentro un campo resta l'annulla del browser, che lavora sul testo
+      if ((e.target as HTMLElement).closest?.('input, textarea, select, [contenteditable]')) return;
+      const k = e.key.toLowerCase();
+      const dir = k === 'z' ? (e.shiftKey ? 'redo' : 'undo') : k === 'y' ? 'redo' : null;
+      if (dir) { e.preventDefault(); stepHistory(dir); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [stepHistory]);
+
   // --- Account SmartSet: salvataggio online ---
-  const persistArchive = (next: ArchiveEntry[]) => { setArchive(next); localStorage.setItem(ARCHIVE_KEY, JSON.stringify(next)); };
+  const persistArchive = (next: ArchiveEntry[]): boolean => {
+    setArchive(next);
+    const ok = saveLocal(ARCHIVE_KEY, next);
+    if (!ok) setStorageFull(true);
+    return ok;
+  };
 
   /** Mostra la versione online del budget aperto, senza cambiare schermata. */
   const applyRemote = (row: cloudApi.CloudRow) => {
     const e = rowToEntry(row);
+    historyOf.current = null;   // annullare non deve riportare indietro modifiche fatte altrove
     setProjectTitleRaw(e.title); setCategoriesRaw(migrateCategories(e.categories)); setFringesRaw(e.fringes);
     setGlobalsRaw(e.globals || DEFAULT_GLOBALS); setMarkupsRaw(e.markups || []); setAvailableBudgetRaw(e.availableBudget || null); setScheduleRaw(e.schedule || null); setTaxCreditRaw(e.taxCredit || null);
     setMeta(row.project_id, { at: row.updated_at, hash: entryHash(e) });
@@ -329,9 +387,9 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
     setConflict(null);
   };
 
-  /** Con l'account, il budget che si lascia resta nell'elenco dei budget online. */
+  /** Il budget che si lascia resta nell'elenco: aprirne un altro non fa mai perdere cifre. */
   const stashCurrent = (list: ArchiveEntry[]) =>
-    cloud.email && currentEntry.total > 0 ? [{ ...currentEntry }, ...list.filter(a => a.id !== currentEntry.id)] : list;
+    latest.current.currentEntry.total > 0 ? [{ ...latest.current.currentEntry }, ...list.filter(a => a.id !== latest.current.currentEntry.id)] : list;
 
   const handleSignOut = async () => {
     if (!confirm('Uscire? I budget restano salvati nel tuo account e vengono tolti da questo dispositivo.')) return;
@@ -418,13 +476,13 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
 
   const handleArchiveBudget = () => {
     const version: ArchiveEntry = { ...mine(currentEntry), id: 'sav-' + Date.now(), kind: 'version' };
-    persistArchive([version, ...archive]);
+    const saved = persistArchive([version, ...archive]);
     if (cloud.email) cloudCall(() => cloudApi.pushRow(entryToRow(version, 'version')));
-    alert('Versione salvata nell’archivio.');
+    alert(saved ? 'Versione salvata nell’archivio.' : 'Spazio del browser esaurito: la versione non è salvata su questo dispositivo. Scarica un backup dall’Archivio.');
   };
 
   const applySnapshot = (s: Snapshot) => {
-    localStorage.setItem(CURRENT_PROJECT_KEY, JSON.stringify(s));
+    setStorageFull(!saveLocal(CURRENT_PROJECT_KEY, s));
     setProjectId(s.projectId); setProjectTitleRaw(s.projectTitle); setCategoriesRaw(s.categories);
     setFringesRaw(s.fringes); setGlobalsRaw(s.globals); setMarkupsRaw(s.markups); setAvailableBudgetRaw(s.availableBudget); setScheduleRaw(s.schedule || null); setTaxCreditRaw(s.taxCredit || null);
     setShare(s.share || null);
@@ -489,8 +547,23 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
     if (!confirm("Salvare la struttura attuale (categorie, conti, descrizioni) come modello per i nuovi budget?")) return;
     const tpl = computed.map(cat => ({ ...cat, total: 0, accounts: cat.accounts.map(acc => ({ ...acc, total: 0,
       lines: acc.lines.map(l => ({ ...l, total: 0, amount: '1', rate: '0', multiplierX: '1' })) })) }));
-    localStorage.setItem(CUSTOM_TEMPLATE_KEY, JSON.stringify(tpl));
-    alert('Modello salvato: verrà usato per ogni nuovo budget.');
+    alert(saveLocal(CUSTOM_TEMPLATE_KEY, tpl) ? 'Modello salvato: verrà usato per ogni nuovo budget.' : 'Spazio del browser esaurito: il modello non è stato salvato.');
+  };
+
+  const handleBackup = () => {
+    saveLocal(CURRENT_PROJECT_KEY, { projectId, projectTitle, fringes, categories: computed, availableBudget, globals, markups, schedule, taxCredit, share });
+    downloadText(exportBackup(), `backup-plan-budget-pro-${new Date().toLocaleDateString('sv-SE')}.json`);
+  };
+  const handleRestore = async (file: File) => {
+    if (!confirm('Ripristinare il backup? Il budget aperto viene sostituito da quello del backup (quello attuale resta in archivio). Le versioni si aggiungono a quelle già presenti.')) return;
+    try {
+      const text = await file.text();
+      const keep: ArchiveEntry[] = currentEntry.total > 0 ? [{ ...mine(currentEntry), id: 'sav-' + Date.now(), kind: 'version', title: `${projectTitle} (prima del ripristino)` }] : [];
+      if (!persistArchive([...keep, ...archive])) throw new Error('Spazio del browser esaurito: il backup non è stato ripristinato.');
+      importBackup(text);
+      restoring.current = true;   // il salvataggio in uscita riscriverebbe i dati vecchi
+      window.location.reload();
+    } catch (e) { alert((e as Error).message); }
   };
 
   const goTo = (v: BudgetView) => { setView(v); setCompareWith(null); if (v === 'topsheet') setNav({ type: 'root' }); };
@@ -542,6 +615,16 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
               className="block w-full max-w-[420px] bg-transparent text-base md:text-lg font-bold tracking-tight text-slate-900 truncate outline-none rounded focus:bg-slate-50 focus:ring-2 focus:ring-indigo-500/30 -ml-1 px-1"
             />
           </div>
+          {!readOnly && (
+            <div className="flex shrink-0">
+              {([['undo', 'Annulla', 'M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3'], ['redo', 'Ripeti', 'M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3']] as const).map(([dir, label, d]) => (
+                <button key={dir} onClick={() => stepHistory(dir)} disabled={!undoState[dir]} aria-label={label} title={`${label} (Ctrl+${dir === 'undo' ? 'Z' : 'Y'})`}
+                  className={`p-2 rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent ${dir === 'redo' ? 'hidden sm:block' : ''}`}>
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d={d} /></svg>
+                </button>
+              ))}
+            </div>
+          )}
           {share && (
             <span className="hidden md:inline-flex shrink-0 items-center rounded-full bg-amber-50 text-amber-900 border border-amber-200 px-2.5 py-1 text-xs font-medium max-w-[220px] truncate" title={`Budget di ${share.ownerEmail}`}>
               Condiviso da {share.ownerEmail || 'un altro account'} · {readOnly ? 'sola lettura' : 'puoi modificare'}
@@ -563,6 +646,13 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
             </div>
           )}
         </header>
+        {storageFull && (
+          <div className="bg-red-50 border-b border-red-200 px-3 md:px-6 py-2 text-sm text-red-800 flex flex-wrap items-center gap-3 print:hidden" role="alert">
+            <span className="flex-1 min-w-[200px]">Lo spazio del browser è esaurito: le ultime modifiche non sono salvate su questo dispositivo{cloud.status === 'synced' ? ', ma sono al sicuro online' : ''}.</span>
+            <button onClick={() => downloadText(JSON.stringify({ app: 'plan-budget-pro', version: 1, data: { [CURRENT_PROJECT_KEY]: JSON.stringify({ projectId, projectTitle, fringes, categories: computed, availableBudget, globals, markups, schedule, taxCredit, share }) } }), 'budget-aperto.json')}
+              className="px-3 py-1.5 rounded-lg bg-red-800 text-white font-medium">Scarica il budget aperto</button>
+          </div>
+        )}
         {readOnly && (
           <div className="bg-amber-50 border-b border-amber-200 px-3 md:px-6 py-2 text-xs text-amber-900 print:hidden" role="status">
             Budget di {share?.ownerEmail || 'un altro account'} in sola lettura: le modifiche non vengono applicate. Per lavorarci, «Salva versione» ne crea una copia tua.
@@ -570,6 +660,7 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
         )}
 
         <div className="flex-1 overflow-y-auto">
+          <Suspense fallback={<p className="p-6 text-sm text-slate-500" role="status">Caricamento…</p>}>
           {view === 'topsheet' && (
             <BudgetTable
               categories={computed}
@@ -645,18 +736,20 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
               onOpenAccount={() => setIsAccountOpen(true)}
               onCompare={setCompareWith}
               onBack={() => goTo('topsheet')}
+              onBackup={handleBackup}
+              onRestore={handleRestore}
             />
           )}
+          </Suspense>
         </div>
       </main>
 
       {isResetModalOpen && (
         <Modal onClose={() => setIsResetModalOpen(false)}>
           <h3 className="text-lg font-bold">Nuovo budget?</h3>
-          <p className="mt-2 text-sm text-slate-500">Il budget attuale verrà sostituito. <span className="font-semibold text-red-600">Le cifre non salvate in archivio andranno perse.</span></p>
+          <p className="mt-2 text-sm text-slate-500">Il budget attuale resta in archivio, tra gli altri budget: puoi riaprirlo e continuare quando vuoi.</p>
           <div className="mt-6 flex gap-2 justify-end">
             <button onClick={() => setIsResetModalOpen(false)} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100">Annulla</button>
-            <button onClick={handleArchiveBudget} className="px-4 py-2 rounded-lg text-sm font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100">Salva copia</button>
             <button onClick={performReset} className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-slate-900 hover:bg-slate-700">Crea nuovo</button>
           </div>
         </Modal>
@@ -682,11 +775,13 @@ const BudgetApp: React.FC<{ onBack: () => void, sharedBudgetId?: string | null, 
         </Modal>
       )}
 
+      <Suspense fallback={null}>
       {isImportOpen && <ImportModal globals={globals} onImport={handleImport} onClose={() => setIsImportOpen(false)} />}
 
       {isShareOpen && cloud.email && (
         <ShareModal projectId={projectId} projectTitle={projectTitle} ownerEmail={cloud.email} onClose={() => setIsShareOpen(false)} />
       )}
+      </Suspense>
       {isAccountOpen && (
         <AccountModal cloud={cloud} recovery={authReturn === 'recovery'} onSignedIn={syncAfterLogin}
           onSignOut={handleSignOut} onClose={() => setIsAccountOpen(false)} />

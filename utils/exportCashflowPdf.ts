@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { CashflowMovement, CashflowSettings } from '../types/cashflow';
+import { dailyBalances, formatDay } from './cashflow';
 
 interface ExportOptions {
   productionTitle: string;
@@ -38,49 +39,26 @@ export const exportCashflowPdf = ({
   doc.setFontSize(9);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(100);
-  doc.text(`Periodo: ${new Date(settings.startDate).toLocaleDateString('it-IT')} - ${new Date(settings.endDate).toLocaleDateString('it-IT')}`, 40, 85);
+  doc.text(`Periodo: ${formatDay(settings.startDate)} - ${formatDay(settings.endDate)}`, 40, 85);
   doc.text(`Data Report: ${new Date().toLocaleString('it-IT')}`, 40, 97);
-
-  // Aggregazione per giorno
-  const dailyData: Record<string, { in: number; out: number; items: CashflowMovement[] }> = {};
-  
-  // Prepariamo l'intervallo di date
-  const current = new Date(settings.startDate);
-  const end = new Date(settings.endDate);
-  while (current <= end) {
-    const key = current.toISOString().split('T')[0];
-    dailyData[key] = { in: 0, out: 0, items: [] };
-    current.setDate(current.getDate() + 1);
-  }
-
-  // Popoliamo con i movimenti reali
-  movements.forEach(m => {
-    if (dailyData[m.date]) {
-      if (m.type === 'in') dailyData[m.date].in += m.amount;
-      else dailyData[m.date].out += m.amount;
-      dailyData[m.date].items.push(m);
-    }
-  });
 
   // Tabella Riepilogo Giornaliero
   const summaryRows: (string | { content: string; styles: object })[][] = [];
-  let runningBalance = settings.initialCash;
 
-  Object.entries(dailyData).sort().forEach(([date, data]) => {
-    const dayNet = data.in - data.out;
-    runningBalance += dayNet;
-    
+  dailyBalances(settings, movements).forEach(({ date, balance, inflow, outflow, isThresholdBreached }) => {
+    const dayNet = Math.round((inflow - outflow) * 100) / 100;
+
     summaryRows.push([
-      new Date(date).toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: '2-digit' }),
-      data.in > 0 ? `+${data.in.toLocaleString('it-IT')}€` : '-',
-      data.out > 0 ? `-${data.out.toLocaleString('it-IT')}€` : '-',
+      formatDay(date, { weekday: 'short', day: '2-digit', month: '2-digit' }),
+      inflow > 0 ? `+${inflow.toLocaleString('it-IT')}€` : '-',
+      outflow > 0 ? `-${outflow.toLocaleString('it-IT')}€` : '-',
       { 
         content: `${dayNet > 0 ? '+' : ''}${dayNet.toLocaleString('it-IT')}€`,
         styles: { textColor: dayNet >= 0 ? [16, 185, 129] : [239, 68, 68], fontStyle: 'bold' }
       },
       { 
-        content: `${runningBalance.toLocaleString('it-IT')}€`,
-        styles: { fontStyle: 'bold', fillColor: runningBalance < settings.threshold ? [254, 226, 226] : null }
+        content: `${balance.toLocaleString('it-IT')}€`,
+        styles: { fontStyle: 'bold', fillColor: isThresholdBreached ? [254, 226, 226] : null }
       }
     ]);
   });
@@ -103,9 +81,9 @@ export const exportCashflowPdf = ({
 
   // Seconda Tabella: Dettaglio Movimenti
   const movementsRows: (string | { content: string; styles: object })[][] = [];
-  movements.sort((a, b) => a.date.localeCompare(b.date)).forEach(m => {
+  [...movements].sort((a, b) => a.date.localeCompare(b.date)).forEach(m => {
     movementsRows.push([
-      new Date(m.date).toLocaleDateString('it-IT'),
+      formatDay(m.date),
       m.category.toUpperCase(),
       m.note,
       m.type === 'in' ? 'ENTRATA' : 'USCITA',

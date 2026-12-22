@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "tsc --noEmit && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types utils/calculations.test.ts && node --experimental-strip-types utils/mic.test.ts && node --experimental-strip-types utils/cloudSync.test.ts && node --experimental-strip-types utils/actuals.test.ts && node --experimental-strip-types utils/schedule.test.ts && node --experimental-strip-types utils/compare.test.ts && node --experimental-strip-types utils/importBudget.test.ts && node --experimental-strip-types utils/taxCredit.test.ts"
+    "test": "node --import tsx --test \"utils/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
@@ -25,9 +26,11 @@
     "react-joyride": {
       "react": "$react",
       "react-dom": "$react-dom"
-    }
+    },
+    "@grpc/grpc-js": "^1.14.7"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@typescript-eslint/eslint-plugin": "^8.56.1",
@@ -40,6 +43,8 @@
     "globals": "^17.4.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
+    "tsx": "^4.23.16",
+    "typescript": "~5.9",
     "typescript-eslint": "^8.56.1",
     "vite": "^6.0.0"
   }
